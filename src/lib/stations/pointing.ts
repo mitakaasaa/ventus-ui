@@ -31,7 +31,7 @@ function onUnitGlobe(lon: number, lat: number): [x: number, y: number, z: number
 /**
  * The cosine of the angle between the middle of the view and the horizon. The line of sight touches
  * the globe there, so that cosine = radius / (radius + distance of the camera from the globe).
- * This holds for a globe that is not tilted.
+ * This holds for a globe that is not tilted. The tilt of ours, `TILT`, changes it by less than 0.01°.
  */
 function horizon(map: View): number {
 	const halfHeight = map.getContainer().clientHeight / 2;

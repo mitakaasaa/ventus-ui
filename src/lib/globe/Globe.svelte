@@ -17,7 +17,7 @@
 		type GlobeColours
 	} from './style';
 	import { watchTiles } from './tiles';
-	import { FIRST_CENTER, firstZoom, lowestZoom } from './view';
+	import { FIRST_CENTER, firstZoom, lowestZoom, TILT } from './view';
 	import { hasWebGl2, isWebGlError } from './webgl';
 
 	interface Props {
@@ -82,8 +82,9 @@
 			pixelRatio: pixelRatio(),
 			// The credit and the buttons are below, in the look and language of the site.
 			attributionControl: false,
-			// North stays at the top and the globe is not tilted, so nobody has to set it right again.
-			maxPitch: 0,
+			// North stays at the top and the globe upright, so nobody has to set it right again.
+			minPitch: TILT,
+			maxPitch: TILT,
 			dragRotate: false,
 			touchPitch: false,
 			boxZoom: false,
@@ -93,6 +94,11 @@
 		});
 		created.touchZoomRotate.disableRotation();
 		created.keyboard.disableRotation();
+		// The globe follows the mouse until the button is released, also over what lies on the map, such
+		// as the card of a station. MapLibre does not notice a release there: the globe would stay
+		// caught until the mouse moves again.
+		const canvas = created.getCanvas();
+		canvas.addEventListener('pointerdown', ({ pointerId }) => canvas.setPointerCapture(pointerId));
 		return created;
 	}
 

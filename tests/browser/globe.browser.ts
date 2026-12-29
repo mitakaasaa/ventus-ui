@@ -39,6 +39,14 @@ async function movesDuring(page: Page, action: () => Promise<void>) {
 	};
 }
 
+/** Where the camera looks: a pitch of 0 is straight down, a bearing of 0 has north at the top. */
+function direction(page: Page) {
+	return page.evaluate(() => ({
+		pitch: window.__ventusMap?.getPitch(),
+		bearing: window.__ventusMap?.getBearing()
+	}));
+}
+
 async function middle(page: Page): Promise<[x: number, y: number]> {
 	const box = await (await page.$('canvas'))?.boundingBox();
 	if (!box) throw new Error('no canvas');
@@ -84,14 +92,17 @@ function jump(page: Page, center: [number, number], zoom: number): Promise<void>
 		.then(() => settle(page));
 }
 
-test('the globe is turned by dragging, and zoomed by the wheel and the buttons', async ({
-	startSite
-}) => {
+test('the globe is turned by dragging', async ({ startSite }) => {
 	const page = await openGlobe(await startSite());
 
 	const dragged = await movesDuring(page, () => dragRight(page));
+
 	expect(dragged.east).toBeLessThan(-5);
 	expect(dragged.zoom).toBeCloseTo(0, 1);
+});
+
+test('the globe is zoomed by the wheel and the buttons', async ({ startSite }) => {
+	const page = await openGlobe(await startSite());
 
 	expect((await movesDuring(page, () => turnWheel(page, -120))).zoom).toBeGreaterThan(0.1);
 	expect((await movesDuring(page, () => turnWheel(page, 120))).zoom).toBeLessThan(-0.1);
@@ -101,6 +112,23 @@ test('the globe is turned by dragging, and zoomed by the wheel and the buttons',
 	expect((await movesDuring(page, click('Zoom out'))).zoom).toBeCloseTo(-1);
 });
 
+test('a mouse released over the legend lets go of the globe', async ({ startSite }) => {
+	const page = await openGlobe(await startSite());
+	const isMoving = () => page.evaluate(() => window.__ventusMap?.isMoving());
+	// After the release the globe glides on for up to 2 seconds.
+	const timeout = 10_000;
+	const legend = await (await page.$('main section'))?.boundingBox();
+	if (!legend) throw new Error('no legend');
+
+	await page.mouse.move(...(await middle(page)));
+	await page.mouse.down();
+	await page.mouse.move(legend.x + 20, legend.y + 20, { steps: 4 });
+	await expect.poll(isMoving, { timeout }).toBe(true);
+	await page.mouse.up();
+
+	await expect.poll(isMoving, { timeout }).toBe(false);
+});
+
 test('the keyboard turns and zooms the globe, but never tilts or rotates it', async ({
 	startSite
 }) => {
@@ -108,6 +136,7 @@ test('the keyboard turns and zooms the globe, but never tilts or rotates it', as
 	await page.focus('canvas');
 	const press = (key: 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | '+' | '-') =>
 		movesDuring(page, () => page.keyboard.press(key));
+	const before = await direction(page);
 
 	expect((await press('ArrowRight')).east).toBeGreaterThan(5);
 	expect((await press('ArrowLeft')).east).toBeLessThan(-5);
@@ -120,9 +149,40 @@ test('the keyboard turns and zooms the globe, but never tilts or rotates it', as
 	await press('ArrowUp');
 	await press('ArrowRight');
 	await page.keyboard.up('Shift');
-	expect(
-		await page.evaluate(() => [window.__ventusMap?.getPitch(), window.__ventusMap?.getBearing()])
-	).toEqual([0, 0]);
+	expect(await direction(page)).toEqual(before);
+	expect(before.bearing).toBe(0);
+});
+
+test('the globe looks upright, and nothing tilts it', async ({ startSite }) => {
+	const page = await openGlobe(await startSite());
+	const before = await direction(page);
+	const [north, south] = await page.evaluate(() => {
+		const map = window.__ventusMap;
+		if (!map) throw new Error('no map');
+		const { lng, lat } = map.getCenter();
+		const middle = map.project([lng, lat]);
+		const fromMiddle = (by: number) => {
+			const { x, y } = map.project([lng, lat + by]);
+			return { right: x - middle.x, up: middle.y - y };
+		};
+		return [fromMiddle(30), fromMiddle(-30)] as const;
+	});
+	// Of a tilted globe, the half that is turned away looks smaller. In pixels.
+	expect(north.up).toBeGreaterThan(100);
+	expect(Math.abs(north.up + south.up)).toBeLessThan(0.5);
+	expect(Math.abs(north.right)).toBeLessThan(0.5);
+	expect(Math.abs(south.right)).toBeLessThan(0.5);
+
+	const [x, y] = await middle(page);
+	await page.mouse.move(x, y);
+	await page.mouse.down({ button: 'right' });
+	await page.mouse.move(x + 50, y - 100, { steps: 4 });
+	await page.mouse.up({ button: 'right' });
+	await settle(page);
+	expect(await direction(page)).toEqual(before);
+
+	await page.evaluate(() => void window.__ventusMap?.setPitch(30));
+	expect(await direction(page)).toEqual(before);
 });
 
 test('a button that cannot zoom further is off', async ({ startSite }) => {
