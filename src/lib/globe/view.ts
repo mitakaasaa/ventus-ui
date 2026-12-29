@@ -1,6 +1,15 @@
 /** The middle of the first view, as longitude and latitude: Europe, with a part of Canada in sight. */
 export const FIRST_CENTER: [number, number] = [5, 48];
 
+/**
+ * How far the globe is tilted, in degrees. Nobody sees it: in the first view nothing moves by more
+ * than a tenth of a pixel. But without it MapLibre 6.23 leaves out map tiles in some views, or even all
+ * of them. It ends its view at the horizon, in the direction in which the camera is tilted, and for a
+ * camera that looks straight down this direction is only a rounding error. See
+ * `getIdealNearFarPlaneDistance` in its `frustum.ts`, and tests/browser/globe-views.browser.ts.
+ */
+export const TILT = 0.01;
+
 /** Of the camera of MapLibre, in radians from the top to the bottom of the window. */
 const FIELD_OF_VIEW = (36.87 * Math.PI) / 180;
 /** Circumference of the world at zoom level 0, in pixels. */
