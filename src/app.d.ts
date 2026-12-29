@@ -1,5 +1,6 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
+import type { Map as GlobeMap } from 'maplibre-gl';
 import type { Lang } from './lib/i18n/messages';
 
 declare global {
@@ -11,6 +12,13 @@ declare global {
 		// interface PageData {}
 		// interface PageState {}
 		// interface Platform {}
+	}
+
+	interface Window {
+		/** Set to `true` by browser tests before the page loads. */
+		__ventusTest?: boolean;
+		/** The map of the globe, only if `__ventusTest` is `true`. */
+		__ventusMap?: GlobeMap;
 	}
 }
 

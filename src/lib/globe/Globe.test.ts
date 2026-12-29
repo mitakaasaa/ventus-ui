@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+// The parts that do not need a drawn map, on a stand-in for it. The real one is tested in
+// tests/browser/globe.browser.ts.
+import { render, screen } from '@testing-library/svelte';
+import type { MapOptions } from 'maplibre-gl';
+import { tick } from 'svelte';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { Language, languageContext, type Lang } from '../i18n';
+import { tokenNames } from '../theme';
+import Globe from './Globe.svelte';
+
+class FakeMap {
+	static readonly created: FakeMap[] = [];
+	/** What the next map throws when it is created. */
+	static failure: Error | undefined;
+
+	readonly #listeners: [event: string, listener: () => void][] = [];
+	readonly #canvas = document.createElement('canvas');
+	readonly touchZoomRotate = { disableRotation: vi.fn() };
+	readonly keyboard = { disableRotation: vi.fn() };
+	readonly setLayoutProperty = vi.fn();
+	readonly setStyle = vi.fn();
+	readonly remove = vi.fn();
+	readonly setPixelRatio = vi.fn();
+
+	constructor(readonly options: MapOptions) {
+		if (FakeMap.failure) throw FakeMap.failure;
+		FakeMap.created.push(this);
+		this.#canvas.setAttribute('aria-label', options.locale?.['Map.Title'] ?? 'Map');
+		(options.container as HTMLElement).append(this.#canvas);
+	}
+
+	on(event: string, listener: () => void) {
+		this.#listeners.push([event, listener]);
+	}
+	once(event: string, listener: () => void) {
+		this.on(event, listener);
+	}
+	fire(event: string) {
+		for (const [name, listener] of this.#listeners) if (name === event) listener();
+	}
+	getCanvas() {
+		return this.#canvas;
+	}
+	getPixelRatio() {
+		return this.options.pixelRatio;
+	}
+}
+
+vi.mock('maplibre-gl', () => ({ Map: FakeMap, setWorkerUrl: vi.fn() }));
+vi.mock('$app/env/public', () => ({ PUBLIC_TILES_URL: 'https://tiles.test/planet' }));
+
+beforeEach(() => {
+	vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn() }));
+	for (const name of tokenNames) document.documentElement.style.setProperty(`--${name}`, name);
+});
+afterEach(() => {
+	FakeMap.created.length = 0;
+	FakeMap.failure = undefined;
+	delete window.__ventusTest;
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	document.documentElement.removeAttribute('style');
+});
+
+function open(lang: Lang = 'en') {
+	const language = new Language(lang);
+	const onready = vi.fn();
+	const view = render(Globe, { props: { onready }, context: languageContext(language) });
+	return { language, onready, ...view };
+}
+
+async function createdMap(): Promise<FakeMap> {
+	return vi.waitUntil(() => FakeMap.created[0]);
+}
+
+test('says that it is loading until layers can be added, then hands over the map once', async () => {
+	const { onready } = open();
+	expect(screen.getByRole('status').textContent?.trim()).toBe('Loading the globe');
+
+	const map = await createdMap();
+	expect(onready).not.toHaveBeenCalled();
+	map.fire('style.load');
+	await tick();
+
+	expect(onready).toHaveBeenCalledExactlyOnceWith(map);
+	expect(screen.queryByRole('status')).toBeNull();
+});
+
+test('a change of the language reaches the names, the map and the buttons of the same map', async () => {
+	const { language } = open('ru');
+	const map = await createdMap();
+	map.fire('style.load');
+	await tick();
+	expect(map.getCanvas().getAttribute('aria-label')).toMatch(/^Глобус\. Стрелки/);
+	expect(screen.getAllByRole('button').map((one) => one.ariaLabel)).toEqual([
+		'Приблизить',
+		'Отдалить'
+	]);
+	map.setLayoutProperty.mockClear();
+
+	language.choose('en');
+	await tick();
+
+	expect(map.getCanvas().getAttribute('aria-label')).toMatch(/^Globe\. The arrow keys/);
+	expect(screen.getAllByRole('button').map((one) => one.ariaLabel)).toEqual([
+		'Zoom in',
+		'Zoom out'
+	]);
+	expect(map.setLayoutProperty.mock.calls.map(([layer, property]) => [layer, property])).toEqual([
+		['places', 'text-field'],
+		['continents', 'text-field']
+	]);
+	expect(JSON.stringify(map.setLayoutProperty.mock.calls)).not.toContain('name:ru');
+	expect(FakeMap.created).toHaveLength(1);
+	expect(map.setStyle).not.toHaveBeenCalled();
+});
+
+test('leaving removes the map, also before its style is loaded', async () => {
+	const { unmount, onready } = open();
+	const map = await createdMap();
+
+	unmount();
+
+	expect(map.remove).toHaveBeenCalledOnce();
+	expect(onready).not.toHaveBeenCalled();
+});
+
+test('leaving while the library is loading creates no map', async () => {
+	const { unmount } = open();
+	unmount();
+
+	await import('maplibre-gl');
+	await import('maplibre-gl/dist/maplibre-gl.css');
+	await new Promise((resolve) => setTimeout(resolve));
+
+	expect(FakeMap.created).toEqual([]);
+});
+
+test.each([
+	['en', 'The globe could not be loaded. Check the connection and reload the page.'],
+	['ru', 'Не удалось загрузить глобус. Проверьте соединение и обновите страницу.']
+] as const)('says so in the language %s if the map cannot be created', async (lang, text) => {
+	const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+	FakeMap.failure = new Error('no graphics');
+
+	open(lang);
+
+	expect((await screen.findByRole('alert')).textContent?.trim()).toBe(text);
+	expect(screen.queryByRole('status')).toBeNull();
+	expect(log).toHaveBeenCalledWith(FakeMap.failure);
+});
+
+test('the map can be reached through the window only in browser tests', async () => {
+	const usual = open();
+	(await createdMap()).fire('style.load');
+	expect(window).not.toHaveProperty('__ventusMap');
+	usual.unmount();
+	FakeMap.created.length = 0;
+
+	window.__ventusTest = true;
+	const tested = open();
+	const map = await createdMap();
+	expect(window).not.toHaveProperty('__ventusMap');
+	map.fire('style.load');
+	expect(window.__ventusMap).toBe(map);
+	tested.unmount();
+	expect(window).not.toHaveProperty('__ventusMap');
+});
+
+test('draws at most 1.5 pixels per CSS pixel, and follows the zoom of the browser', async () => {
+	vi.stubGlobal('devicePixelRatio', 3);
+	open();
+	const map = await createdMap();
+	map.fire('style.load');
+	expect(map.options.pixelRatio).toBe(1.5);
+
+	vi.stubGlobal('devicePixelRatio', 2);
+	window.dispatchEvent(new Event('resize'));
+	expect(map.setPixelRatio).not.toHaveBeenCalled();
+	vi.stubGlobal('devicePixelRatio', 1);
+	window.dispatchEvent(new Event('resize'));
+	expect(map.setPixelRatio).toHaveBeenCalledExactlyOnceWith(1);
+});
