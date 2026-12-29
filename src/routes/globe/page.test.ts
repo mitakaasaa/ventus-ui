@@ -22,7 +22,13 @@ const network: Network = {
 	stations: [{ station: 'dmi-1', name: 'A', source: 'dmi', lat: 55, lon: 12, status: 'ok' }]
 };
 const server = vi.fn<(url: string, init: { signal: AbortSignal }) => Promise<Response>>();
-const map = { addSource: vi.fn<GlobeMap['addSource']>(), addLayer: vi.fn<GlobeMap['addLayer']>() };
+const map = {
+	addSource: vi.fn<GlobeMap['addSource']>(),
+	addLayer: vi.fn<GlobeMap['addLayer']>(),
+	// For CardPopover, which is tested on its own.
+	getCanvasContainer: () => document.createElement('div'),
+	on: () => ({ unsubscribe: () => {} })
+};
 
 beforeEach(() => {
 	vi.stubGlobal('fetch', server);

@@ -1,6 +1,7 @@
 // What the tests of the globe and of its stations share.
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
+import { savedNetwork, type Network, type Row } from './fake-backend.ts';
 import type { PageOptions, Site } from './site.ts';
 import { savedTiles } from './tiles.ts';
 
@@ -31,4 +32,38 @@ export async function openGlobe(site: Site, options: PageOptions = {}): Promise<
 	const page = await site.open('/globe', { answers: await savedTiles(), ...options });
 	await stationsDrawn(page);
 	return page;
+}
+
+export type Place = readonly [lng: number, lat: number];
+
+/** The middle of the first view, and the place on the other side of the globe. */
+export const MIDDLE: Place = [5, 48];
+export const OPPOSITE: Place = [-175, -48];
+
+/** A network with one station at each place. Its id is the name that the test gives it. */
+export async function networkAt(
+	places: Readonly<Record<string, { at: Place; temperature?: number }>>
+): Promise<Network> {
+	const { sources, stations, current } = await savedNetwork();
+	const [station, measured] = [stations[0], current.find((row) => row.temperature != null)];
+	const rows = Object.entries(places)
+		.toSorted(([a], [b]) => (a < b ? -1 : 1))
+		.map(([name, { at, temperature = null }]) => ({
+			place: { station: name, name, source: 'dmi', lon: at[0], lat: at[1] },
+			temperature
+		}));
+	return {
+		sources,
+		stations: rows.map(({ place }): Row => ({ ...station, ...place })),
+		current: rows.map(({ place, temperature }): Row => ({ ...measured, ...place, temperature }))
+	};
+}
+
+export function jump(page: Page, center: Place, zoom?: number): Promise<void> {
+	return page
+		.evaluate((to) => void window.__ventusMap?.jumpTo(to), {
+			center: [...center] as [number, number],
+			...(zoom !== undefined && { zoom })
+		})
+		.then(() => settle(page));
 }

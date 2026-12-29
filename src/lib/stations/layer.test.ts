@@ -21,10 +21,10 @@ function add(list: readonly Station[]) {
 		addSource: vi.fn<GlobeMap['addSource']>(),
 		addLayer: vi.fn<GlobeMap['addLayer']>()
 	};
-	const byId = addStations(map, list);
+	addStations(map, list);
 	const [sourceId, source] = map.addSource.mock.calls[0] ?? [];
 	const [layer, below] = map.addLayer.mock.calls[0] ?? [];
-	return { map, byId, sourceId, source, layer: layer as LayerSpecification, below };
+	return { map, sourceId, source, layer: layer as LayerSpecification, below };
 }
 
 test('gives the map one point for each station, with only what is drawn', () => {
@@ -84,17 +84,8 @@ test('stations without a temperature are drawn first, so below the others', () =
 	expect(order({ temperature: -40 })).toBe(order({ temperature: 30 }));
 });
 
-test('gives back the whole station for the id of a point', () => {
-	const { byId } = add(stations);
-
-	expect(byId.size).toBe(3);
-	expect(byId.get('dmi-2')).toBe(stations[1]);
-	expect(byId.get('dmi-4')).toBeUndefined();
-});
-
 test('a network without stations is an empty source', () => {
-	const { source, byId } = add([]);
+	const { source } = add([]);
 
 	expect(source).toMatchObject({ data: { features: [] } });
-	expect(byId.size).toBe(0);
 });

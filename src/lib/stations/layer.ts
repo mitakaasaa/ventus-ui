@@ -9,14 +9,13 @@ export const STATIONS = 'stations';
 /**
  * Draws every station as a glowing point below the names of the map. Call it once for a map.
  *
- * A point carries only what its look needs. The returned map has the whole station by the property
- * `station` of a point, for what `queryRenderedFeatures` finds. Ask that at a point: for a large
- * box MapLibre also returns points that the globe hides.
+ * A point carries only what its look needs. The station at a place on the screen is found by
+ * `StationFinder`, not by `queryRenderedFeatures`, which also returns points that the globe hides.
  */
 export function addStations(
 	map: Pick<GlobeMap, 'addSource' | 'addLayer'>,
 	stations: readonly Station[]
-): ReadonlyMap<string, Station> {
+): void {
 	map.addSource(STATIONS, {
 		type: 'geojson',
 		data: {
@@ -49,5 +48,4 @@ export function addStations(
 		},
 		LABEL_LAYERS[0]
 	);
-	return new Map(stations.map((station) => [station.station, station]));
 }
