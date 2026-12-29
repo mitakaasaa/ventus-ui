@@ -5,5 +5,12 @@
 		"noUncheckedIndexedAccess": true,
 		"types": ["$app/types", "bun"]
 	},
-	"include": ["src", "scripts", "vite.config.ts", "eslint.config.js"]
+	"include": [
+		"src",
+		"scripts",
+		"tests",
+		"vite.config.ts",
+		"vitest.browser.config.ts",
+		"eslint.config.js"
+	]
 }
