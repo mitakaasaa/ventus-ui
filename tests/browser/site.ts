@@ -20,17 +20,26 @@ export interface Answer {
 	readonly body?: string | Uint8Array;
 }
 
+/** `refused` is a server that cannot be reached. */
+type Outcome = Answer | 'refused';
+
 export interface PageOptions {
 	/** The language of the browser, as in `Accept-Language`. */
 	readonly language?: string;
 	readonly width?: number;
 	readonly height?: number;
 	readonly input?: Input;
+	/** `false` opens the page in a Firefox whose WebGL is switched off. */
+	readonly webGl?: boolean;
 	/**
 	 * Answers for other hosts than the site. A string is the whole address. The first match counts;
-	 * a request without a match is aborted and makes the test fail.
+	 * a request without a match is aborted and makes the test fail. A function is called for each
+	 * request; as long as its promise is open, the request stays without an answer.
 	 */
-	readonly answers?: readonly (readonly [address: string | RegExp, answer: Answer])[];
+	readonly answers?: readonly (readonly [
+		address: string | RegExp,
+		answer: Outcome | (() => Outcome | Promise<Outcome>)
+	])[];
 	/** Errors in the console that do not make the test fail. */
 	readonly expectedErrors?: readonly RegExp[];
 }
@@ -52,9 +61,9 @@ export interface SiteOptions {
 /** Firefox asks these itself, not the page. They do not get out either. */
 const FIREFOX_ITSELF = /(^|\.)(mozilla\.(com|net|org)|firefox\.com)$/;
 
-/** At most one Firefox for each kind of input, started when a test needs it. */
+/** At most one Firefox for each kind of input, with and without WebGL, started when a test needs it. */
 class Browsers {
-	readonly #running = new Map<Input, Promise<Browser>>();
+	readonly #running = new Map<string, Promise<Browser>>();
 	readonly #escaped: string[] = [];
 	/**
 	 * The proxy of Firefox for everything but 127.0.0.1. It lets nothing out: what the
@@ -72,9 +81,10 @@ class Browsers {
 		}
 	});
 
-	get(input: Input): Promise<Browser> {
-		const running = this.#running.get(input) ?? this.#launch(input);
-		this.#running.set(input, running);
+	get(input: Input, webGl: boolean): Promise<Browser> {
+		const kind = `${input} ${webGl}`;
+		const running = this.#running.get(kind) ?? this.#launch(input, webGl);
+		this.#running.set(kind, running);
 		return running;
 	}
 
@@ -88,14 +98,15 @@ class Browsers {
 		await this.#guard.stop(true);
 	}
 
-	#launch(input: Input): Promise<Browser> {
+	#launch(input: Input, webGl: boolean): Promise<Browser> {
 		const port = this.#guard.port;
 		return puppeteer.launch({
 			browser: 'firefox',
 			executablePath: process.env.FIREFOX_PATH || '/usr/bin/firefox',
 			headless: true,
 			extraPrefsFirefox: {
-				'webgl.force-enabled': true,
+				'webgl.force-enabled': webGl,
+				'webgl.disabled': !webGl,
 				'network.proxy.type': 1,
 				'network.proxy.http': '127.0.0.1',
 				'network.proxy.http_port': port,
@@ -170,11 +181,13 @@ async function openPage(
 			problems.push(`request to another host: ${url}`);
 			return request.abort();
 		}
+		const outcome = typeof answer === 'function' ? await answer() : answer;
+		if (outcome === 'refused') return request.abort('connectionrefused');
 		await request.respond({
-			status: answer.status ?? 200,
+			status: outcome.status ?? 200,
 			// Other hosts must allow our page to read them; the tile server does.
-			headers: { 'access-control-allow-origin': '*', ...answer.headers },
-			body: answer.body
+			headers: { 'access-control-allow-origin': '*', ...outcome.headers },
+			body: outcome.body
 		});
 	}
 
@@ -234,7 +247,10 @@ export const test = base
 				url,
 				backend,
 				open: async (path, pageOptions = {}) => {
-					const browser = await browsers.get(pageOptions.input ?? 'mouse');
+					const browser = await browsers.get(
+						pageOptions.input ?? 'mouse',
+						pageOptions.webGl ?? true
+					);
 					return openPage(browser, url, path, pageOptions, problems, onStop);
 				}
 			};

@@ -6,7 +6,15 @@ import {
 } from '@maplibre/maplibre-gl-style-spec';
 import { describe, expect, test } from 'vitest';
 import type { Lang } from '../i18n';
-import { globeStyle, LABEL_LAYERS, setLabelLanguage, type GlobeColours } from './style';
+import {
+	globeStyle,
+	hideOutlines,
+	LABEL_LAYERS,
+	setLabelLanguage,
+	showOutlines,
+	type GlobeColours
+} from './style';
+import outlines from '../../../static/globe/outlines.json';
 
 const colours: GlobeColours = {
 	land: '#000001',
@@ -161,5 +169,58 @@ describe('what is drawn', () => {
 		expect(drawnAt(2)).toEqual(['country']);
 		expect(drawnAt(3)).toEqual(['country', 'city', 'town']);
 		expect(drawnAt(7)).toEqual(['city', 'town']);
+	});
+});
+
+describe('the outlines', () => {
+	/** A map that changes a style as MapLibre does. */
+	function mapWith(style: StyleSpecification) {
+		const at = (id: string) => {
+			const index = style.layers.findIndex((one) => one.id === id);
+			if (index < 0) throw new Error(`no layer ${id}`);
+			return index;
+		};
+		return {
+			addSource: (id: string, source: never) => void (style.sources[id] = source),
+			removeSource: (id: string) => void delete style.sources[id],
+			addLayer: (added: never, before: string) => void style.layers.splice(at(before), 0, added),
+			removeLayer: (id: string) => void style.layers.splice(at(id), 1),
+			setPaintProperty(id: string, property: string, value: unknown) {
+				Object.assign(style.layers[at(id)]?.paint ?? {}, { [property]: value });
+			}
+		} as never;
+	}
+
+	test('give a valid style with one colour for the globe, and leave no trace when they go', () => {
+		const style = styleIn('en');
+
+		showOutlines(mapWith(style), colours, 'https://site.test/outlines.json');
+
+		expect(validateStyleMin(style)).toEqual([]);
+		expect(style.layers[0]?.paint).toEqual({ 'background-color': colours.sea });
+		expect(layer('pole', style).paint).toMatchObject({ 'fill-color': colours.sea });
+		expect(style.layers.map((one) => one.id)).toContain('outlines');
+
+		hideOutlines(mapWith(style), colours);
+
+		expect(style).toEqual(styleIn('en'));
+	});
+
+	test('are only lines with at most two decimals, with a kind that the layer knows', () => {
+		expect(outlines.features.map(({ properties }) => properties)).toEqual([
+			{ kind: 'coast' },
+			{ kind: 'border' },
+			{ kind: 'disputed' }
+		]);
+		for (const { geometry } of outlines.features) {
+			expect(geometry.type).toBe('MultiLineString');
+			for (const value of geometry.coordinates.flat(2)) {
+				expect(value).toBe(Number(value.toFixed(2)));
+			}
+		}
+	});
+
+	test('are at most 100 kB when compressed', () => {
+		expect(Bun.gzipSync(JSON.stringify(outlines)).length).toBeLessThan(100_000);
 	});
 });

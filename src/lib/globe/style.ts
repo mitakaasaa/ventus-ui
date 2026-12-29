@@ -29,7 +29,11 @@ interface GlobeStyleOptions {
 /** The layers with names, lowest first. Data is drawn below the first one, so that names stay readable. */
 export const LABEL_LAYERS = ['places', 'continents'] as const;
 
-const TILES = 'tiles';
+/** The source with the detailed map. */
+export const TILES = 'tiles';
+
+/** The source and the layer with the outlines that stand in for the detailed map. */
+const OUTLINES = 'outlines';
 
 // The tiles also name Eurasia, Afro-Eurasia, the Americas and Oceania, which would hide these.
 const CONTINENTS = [
@@ -61,6 +65,46 @@ function nameIn(lang: Lang): ExpressionSpecification {
 /** Changes the language of the names. The map keeps its style, also what others have added to it. */
 export function setLabelLanguage(map: Pick<GlobeMap, 'setLayoutProperty'>, lang: Lang): void {
 	for (const layer of LABEL_LAYERS) map.setLayoutProperty(layer, 'text-field', nameIn(lang));
+}
+
+/**
+ * Draws coasts and borders from a file of our own, below all data. Without tiles nobody knows where
+ * the sea is, so the whole globe gets its colour: then it stands out from the black page, and the
+ * layer `pole` does not stand out from it.
+ */
+export function showOutlines(
+	map: Pick<GlobeMap, 'addSource' | 'addLayer' | 'setPaintProperty'>,
+	colours: GlobeColours,
+	outlinesUrl: string
+): void {
+	const kind: ExpressionSpecification = ['get', 'kind'];
+	map.setPaintProperty('land', 'background-color', colours.sea);
+	// The lines are coarse: higher levels would only cut them into more tiles.
+	map.addSource(OUTLINES, { type: 'geojson', data: outlinesUrl, maxzoom: 5 });
+	map.addLayer(
+		{
+			id: OUTLINES,
+			type: 'line',
+			source: OUTLINES,
+			paint: {
+				'line-color': ['case', ['==', kind, 'coast'], colours.coast, colours.border],
+				'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.8, 4, 1.4],
+				// A disputed border is weaker, as on the detailed map.
+				'line-opacity': ['case', ['==', kind, 'disputed'], 0.5, 1]
+			}
+		},
+		'border-glow'
+	);
+}
+
+/** Undoes `showOutlines`. */
+export function hideOutlines(
+	map: Pick<GlobeMap, 'removeSource' | 'removeLayer' | 'setPaintProperty'>,
+	colours: GlobeColours
+): void {
+	map.removeLayer(OUTLINES);
+	map.removeSource(OUTLINES);
+	map.setPaintProperty('land', 'background-color', colours.land);
 }
 
 /** Black land in a nearly black sea, with thin lines of light. Every layer costs drawing time. */

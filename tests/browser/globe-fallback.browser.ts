@@ -1,0 +1,295 @@
+// The globe without the tile server, and the page without WebGL2.
+import type { Page } from 'puppeteer-core';
+import { beforeAll, expect } from 'vitest';
+import type { TileWaits } from '../../src/lib/globe/tiles.ts';
+import { test, type Answer, type PageOptions, type Site } from './site.ts';
+import { savedTiles, TILES_URL } from './tiles.ts';
+
+type Answers = NonNullable<PageOptions['answers']>;
+
+let tiles: Answers;
+beforeAll(async () => {
+	tiles = await savedTiles();
+});
+
+const NO_TILES = {
+	en: 'The detailed map cannot be loaded at the moment. Without it the globe shows only the outlines of the countries.',
+	ru: 'Подробная карта сейчас недоступна. Пока её нет, глобус показывает только контуры стран.'
+};
+
+const EVERY_TILE = /^https:\/\/tiles\.openfreemap\.org\/planet\/.+\.pbf$/;
+const never = () => new Promise<never>(() => {});
+
+/** Opens the globe, adds a layer in place of the stations, and shortens the waiting times if given. */
+async function openGlobe(
+	site: Site,
+	answers: Answers,
+	waits: Partial<TileWaits> = {},
+	options: PageOptions = {}
+): Promise<Page> {
+	const page = await site.open('/', {
+		answers,
+		// Firefox and MapLibre write failed requests to the console; the test sees MapLibre's as an object.
+		expectedErrors: [/JSHandle@error/, /Cross-Origin Request Blocked/],
+		...options
+	});
+	await page.evaluateOnNewDocument((given) => {
+		Object.assign(window, { __ventusTileWaits: given });
+	}, waits);
+	await page.goto(`${site.url}/globe`);
+	await page.waitForFunction(() => window.__ventusMap);
+	await page.evaluate(() => {
+		const map = window.__ventusMap;
+		map?.addSource('own', { type: 'geojson', data: { type: 'Point', coordinates: [5, 48] } });
+		map?.addLayer({ id: 'own', type: 'circle', source: 'own' }, 'places');
+	});
+	return page;
+}
+
+const message = (page: Page) =>
+	page.$eval('.globe [role=status]', (element) => element.textContent?.trim());
+
+async function waitForMessage(page: Page, text: string): Promise<void> {
+	await page.waitForFunction(
+		(wanted) => document.querySelector('.globe [role=status]')?.textContent?.trim() === wanted,
+		{},
+		text
+	);
+}
+
+/** Waits until a line of this layer is drawn somewhere. */
+async function waitForLines(page: Page, layer: string): Promise<void> {
+	await page.waitForFunction(
+		(id) => {
+			const map = window.__ventusMap;
+			return map?.getLayer(id) && map.queryRenderedFeatures({ layers: [id] }).length > 0;
+		},
+		{},
+		layer
+	);
+}
+
+/** Waits until the layer that stands for the stations is drawn at its place. */
+async function waitForStation(page: Page): Promise<void> {
+	await page.waitForFunction(() => {
+		const map = window.__ventusMap;
+		return map?.queryRenderedFeatures(map.project([5, 48]), { layers: ['own'] }).length === 1;
+	});
+}
+
+async function expectOutlines(page: Page): Promise<void> {
+	await waitForMessage(page, NO_TILES.en);
+	await waitForLines(page, 'outlines');
+	await waitForStation(page);
+	const kinds = await page.evaluate(() => {
+		const map = window.__ventusMap;
+		const features = map?.queryRenderedFeatures({ layers: ['outlines'] }) ?? [];
+		return [...new Set(features.map(({ properties }) => String(properties.kind)))];
+	});
+	expect(kinds).toEqual(expect.arrayContaining(['coast', 'border']));
+	// The stations lie above the lines.
+	const order = await page.evaluate(() => window.__ventusMap?.getLayersOrder() ?? []);
+	expect(order.indexOf('outlines')).toBeLessThan(order.indexOf('own'));
+}
+
+async function expectDetailedMap(page: Page): Promise<void> {
+	await waitForMessage(page, '');
+	await waitForLines(page, 'borders');
+	expect(
+		await page.evaluate(() => ({
+			layer: window.__ventusMap?.getLayer('outlines'),
+			source: window.__ventusMap?.getSource('outlines')
+		}))
+	).toEqual({ layer: undefined, source: undefined });
+	await waitForStation(page);
+}
+
+/** Counts from now on the frames, once the globe has drawn none for a second. */
+async function countFrames(page: Page): Promise<() => Promise<number>> {
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) => {
+				const map = window.__ventusMap;
+				let timer = setTimeout(resolve, 1_000);
+				map?.on('render', () => {
+					clearTimeout(timer);
+					timer = setTimeout(resolve, 1_000);
+				});
+			})
+	);
+	await page.evaluate(() => {
+		Object.assign(window, { frames: 0 });
+		window.__ventusMap?.on('render', () => {
+			Object.assign(window, { frames: Number(Reflect.get(window, 'frames')) + 1 });
+		});
+	});
+	return () => page.evaluate(() => Number(Reflect.get(window, 'frames')));
+}
+
+test.for<[string, Answers]>([
+	['refuses the request', [[TILES_URL, 'refused']]],
+	['answers with an error 500', [[TILES_URL, { status: 500 }]]]
+])(
+	'if the tile server %s, outlines and stations are drawn and a message says so',
+	async ([, answers], { startSite }) => {
+		await expectOutlines(await openGlobe(await startSite(), answers));
+	}
+);
+
+test('if the tile server does not answer, the outlines and the message come after 10 seconds', async ({
+	startSite
+}) => {
+	const page = await openGlobe(await startSite(), [[TILES_URL, never]]);
+
+	expect(await message(page)).toBe('');
+	await expectOutlines(page);
+	const seconds = await page.evaluate(() => performance.now() / 1000);
+	expect(seconds).toBeGreaterThan(10);
+});
+
+test('if only the tiles fail, the outlines and the message appear too', async ({ startSite }) => {
+	const [tileJson] = tiles;
+	if (!tileJson) throw new Error('no TileJSON');
+	await expectOutlines(
+		await openGlobe(await startSite(), [tileJson, [EVERY_TILE, { status: 500 }]])
+	);
+});
+
+test('an answer that comes late removes the message and the outlines', async ({ startSite }) => {
+	const { promise: released, resolve: release } = Promise.withResolvers<void>();
+	const [tileJson, ...rest] = tiles;
+	if (!tileJson) throw new Error('no TileJSON');
+	const late = async () => {
+		await released;
+		return tileJson[1] as { body: string };
+	};
+	const page = await openGlobe(await startSite(), [[TILES_URL, late], ...rest], { answer: 500 });
+	await expectOutlines(page);
+
+	release();
+
+	await expectDetailedMap(page);
+});
+
+test('a server that works at a later attempt brings the detailed map and is then left alone', async ({
+	startSite
+}) => {
+	const [tileJson, ...rest] = tiles;
+	if (!tileJson) throw new Error('no TileJSON');
+	let works = false;
+	let asked = 0;
+	const answer = () => {
+		asked++;
+		return works ? (tileJson[1] as { body: string }) : { status: 500 };
+	};
+	const page = await openGlobe(await startSite(), [[TILES_URL, answer], ...rest], { retry: 500 });
+	await expectOutlines(page);
+	await expect.poll(() => asked).toBeGreaterThanOrEqual(3);
+	expect(await message(page)).toBe(NO_TILES.en);
+
+	works = true;
+
+	await expectDetailedMap(page);
+	const before = asked;
+	await Bun.sleep(1_500);
+	expect(asked).toBe(before);
+});
+
+test('tiles that fail at first and work at a later attempt bring the detailed map', async ({
+	startSite
+}) => {
+	const [tileJson, ...rest] = tiles;
+	if (!tileJson) throw new Error('no TileJSON');
+	let works = false;
+	const page = await openGlobe(
+		await startSite(),
+		[
+			tileJson,
+			...rest.map(
+				([address, answer]) =>
+					[address, () => (works ? (answer as Answer) : { status: 500 })] as const
+			)
+		],
+		{ retry: 500 }
+	);
+	await expectOutlines(page);
+
+	works = true;
+
+	await expectDetailedMap(page);
+});
+
+test.for<[string, () => { status: number } | Promise<never>]>([
+	['fails', () => ({ status: 500 })],
+	['does not answer', never]
+])(
+	'while the tile server %s, no frames are drawn, also during further attempts',
+	async ([, outcome], { startSite }) => {
+		let asked = 0;
+		const answer = () => {
+			asked++;
+			return outcome();
+		};
+		const page = await openGlobe(await startSite(), [[TILES_URL, answer]], {
+			answer: 500,
+			retry: 500
+		});
+		await expectOutlines(page);
+		const frames = await countFrames(page);
+
+		const before = asked;
+		await expect.poll(() => asked, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + 3);
+
+		expect(await frames()).toBe(0);
+		// So that a count of 0 cannot come from an event that never arrives.
+		await page.evaluate(async () => {
+			window.__ventusMap?.triggerRepaint();
+			await window.__ventusMap?.once('render');
+		});
+		expect(await frames()).toBe(1);
+	}
+);
+
+test('the message follows the switch and does not cover the globe', async ({ startSite }) => {
+	const site = await startSite();
+	for (const [width, height] of [
+		[1280, 800],
+		[360, 640]
+	] as const) {
+		const page = await openGlobe(site, [[TILES_URL, 'refused']], {}, { width, height });
+		for (const language of ['ru', 'en'] as const) {
+			await page.click(`header button[lang=${language}]`);
+			await waitForMessage(page, NO_TILES[language]);
+
+			// The distance of the corner of the message that is nearest to the middle of the globe.
+			const { distance, radius } = await page.evaluate(() => {
+				const map = window.__ventusMap;
+				const text = document.querySelector('.globe [role=status] p')?.getBoundingClientRect();
+				const canvas = map?.getCanvas().getBoundingClientRect();
+				if (!text || !canvas) throw new Error('no message or no globe');
+				const x = canvas.left + canvas.width / 2 - text.right;
+				const y = canvas.top + canvas.height / 2 - text.bottom;
+				return {
+					distance: Math.hypot(Math.max(x, 0), Math.max(y, 0)),
+					radius: 0.45 * Math.min(canvas.width, canvas.height)
+				};
+			});
+			expect(distance).toBeGreaterThan(radius);
+		}
+	}
+});
+
+test('without WebGL2 the page says so in the chosen language and loads no map', async ({
+	startSite
+}) => {
+	const site = await startSite();
+	const page = await site.open('/globe', { webGl: false });
+	const text = () => page.$eval('.globe [role=alert]', (element) => element.textContent?.trim());
+	await page.waitForSelector('.globe [role=alert]');
+
+	expect(await text()).toMatch(/^This browser cannot draw the globe: it needs WebGL 2/);
+	expect(await page.$('canvas')).toBeNull();
+
+	await page.click('header button[lang=ru]');
+	await expect.poll(text).toMatch(/^Этот браузер не может нарисовать глобус: нужен WebGL 2/);
+});
