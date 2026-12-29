@@ -2,18 +2,23 @@
 // When the detailed map counts as missing, and when it is asked for again. With a real map:
 // tests/browser/globe-fallback.browser.ts.
 import type { Map as GlobeMap } from 'maplibre-gl';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { watchTiles } from './tiles';
 
 const URL = 'https://tiles.test/planet';
+const SOURCE = { type: 'vector', url: URL };
 const LOADED = { latestFeatureIndex: {} };
-const EMPTY = { tileID: { canonical: { x: 1, y: 0, z: 1 } } };
+const EMPTY = {};
+const TILE_JSON = { tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], minzoom: 0 };
+/** The tiles in view. */
+const IN_VIEW = ['https://tiles.test/1/0/0.pbf', 'https://tiles.test/1/1/0.pbf'];
 
 /** Only what the watch uses of the map. */
 class FakeMap {
 	readonly #listeners = new Map<string, Set<(event: object) => void>>();
-	readonly setUrl = vi.fn();
-	readonly refreshTiles = vi.fn();
+	/** Called when the source is made anew, which loads its tiles again. */
+	readonly addSource = vi.fn();
+	readonly removeSource = vi.fn();
 	/** Whether all tiles in view are loaded or have failed. */
 	allDone = true;
 
@@ -23,14 +28,26 @@ class FakeMap {
 	off(event: string, listener: (event: object) => void) {
 		this.#listeners.get(event)?.delete(listener);
 	}
-	fire(event: 'sourcedata' | 'error', data: object, sourceId = 'tiles') {
+	fire(
+		event: 'sourcedata' | 'sourcedataloading' | 'sourcedataabort' | 'error',
+		data: object,
+		sourceId = 'tiles'
+	) {
 		for (const listener of [...(this.#listeners.get(event) ?? [])]) listener({ sourceId, ...data });
 	}
 	isSourceLoaded() {
 		return this.allDone;
 	}
-	getSource(id: string) {
-		return id === 'tiles' ? { setUrl: this.setUrl } : undefined;
+	getStyle() {
+		return { layers: [], sources: { tiles: SOURCE } };
+	}
+	getPixelRatio() {
+		return 1;
+	}
+	coveringTiles() {
+		return [0, 1].map((x) => ({
+			canonical: { url: ([address]: string[]) => address?.replace('{z}/{x}/{y}', `1/${x}/0`) }
+		}));
 	}
 }
 
@@ -43,6 +60,13 @@ function watch() {
 	const onchange = vi.fn();
 	stop = watchTiles(map as unknown as GlobeMap, URL, onchange);
 	return { map, onchange };
+}
+
+/** From now on the server has the TileJSON, and `tile` answers for each tile. */
+function answerTileJson(tile: (address: string) => Response | Promise<Response>) {
+	ask.mockImplementation(async (address) =>
+		address === URL ? Response.json(TILE_JSON) : tile(String(address))
+	);
 }
 
 function setHidden(value: boolean) {
@@ -129,32 +153,124 @@ test('after the first tile neither time nor a failed tile makes the map missing'
 	expect(ask).not.toHaveBeenCalled();
 });
 
-test('a missing map is asked for every 60 seconds, and only an answer reaches the source', async () => {
+test('a missing map is asked for every 60 seconds, and only tiles in reach change the map', async () => {
 	const { map } = watch();
 	map.fire('error', {});
 	await vi.advanceTimersByTimeAsync(59_999);
 	expect(ask).not.toHaveBeenCalled();
 	await vi.advanceTimersByTimeAsync(1);
-	expect(ask).toHaveBeenCalledExactlyOnceWith(URL, expect.objectContaining({ cache: 'no-store' }));
+	expect(ask).toHaveBeenCalledExactlyOnceWith(URL, expect.objectContaining({ cache: 'reload' }));
 	ask.mockRejectedValueOnce(new TypeError('no network'));
 	await vi.advanceTimersByTimeAsync(60_000);
 	expect(ask).toHaveBeenCalledTimes(2);
-	expect(map.setUrl).not.toHaveBeenCalled();
+	expect(map.addSource).not.toHaveBeenCalled();
 
-	ask.mockImplementation(async () => new Response('{}'));
+	answerTileJson(() => new Response('tile'));
 	await vi.advanceTimersByTimeAsync(60_000);
-	expect(map.setUrl).toHaveBeenCalledExactlyOnceWith(URL);
+	expect(map.addSource).toHaveBeenCalledExactlyOnceWith('tiles', SOURCE);
 });
 
-test('tiles that failed are asked for by name, because setUrl does not load them again', async () => {
+test.each<[string, () => Response | Promise<Response>]>([
+	['fail', () => new Response('', { status: 500 })],
+	['do not exist', () => new Response('', { status: 404 })],
+	['are empty', () => new Response('')],
+	['cannot be reached', () => Promise.reject(new TypeError('no network'))]
+])('an attempt whose tiles %s leaves the map alone', async (_what, tile) => {
 	const { map } = watch();
-	map.fire('error', { tile: EMPTY });
-	ask.mockImplementation(async () => new Response('{}'));
+	map.fire('error', {});
+	answerTileJson(tile);
 
+	await vi.advanceTimersByTimeAsync(120_000);
+
+	expect(ask.mock.calls.map(([address]) => address)).toEqual([URL, ...IN_VIEW, URL, ...IN_VIEW]);
+	expect(map.addSource).not.toHaveBeenCalled();
+});
+
+test.each([
+	['is no JSON', 'nonsense'],
+	['names no tiles', '{"tiles":[]}']
+])('an attempt whose TileJSON %s leaves the map alone and is repeated', async (_what, text) => {
+	const { map } = watch();
+	map.fire('error', {});
+	ask.mockImplementation(async () => new Response(text));
+	await vi.advanceTimersByTimeAsync(120_000);
+	expect(ask).toHaveBeenCalledTimes(2);
+	expect(map.addSource).not.toHaveBeenCalled();
+});
+
+test('one tile within reach is enough', async () => {
+	const { map } = watch();
+	map.fire('error', {});
+	answerTileJson((address) => new Response('tile', { status: address === IN_VIEW[1] ? 200 : 500 }));
 	await vi.advanceTimersByTimeAsync(60_000);
+	expect(map.addSource).toHaveBeenCalledOnce();
+});
 
-	expect(map.refreshTiles).toHaveBeenCalledExactlyOnceWith('tiles', [{ x: 1, y: 0, z: 1 }]);
-	expect(map.setUrl).not.toHaveBeenCalled();
+test('a tile that arrives while others have failed loads all anew once, before the outlines go', () => {
+	const { map, onchange } = watch();
+	map.fire('error', { tile: EMPTY });
+	map.fire('sourcedata', { tile: LOADED });
+	expect(map.addSource).toHaveBeenCalledOnce();
+	expect(onchange.mock.calls).toEqual([[true]]);
+
+	// One of them fails every time.
+	map.allDone = false;
+	map.fire('error', { tile: EMPTY });
+	map.fire('sourcedata', { tile: LOADED });
+	expect(map.addSource).toHaveBeenCalledOnce();
+	expect(onchange.mock.calls).toEqual([[true], [false]]);
+});
+
+test('if the tiles fail again after they were loaded anew, the next arrival loads them once more', () => {
+	const { map, onchange } = watch();
+	map.fire('error', { tile: EMPTY });
+	map.fire('sourcedata', { tile: LOADED });
+	map.fire('error', { tile: EMPTY });
+	map.fire('sourcedata', { tile: LOADED });
+	expect(map.addSource).toHaveBeenCalledTimes(2);
+	expect(onchange.mock.calls).toEqual([[true]]);
+});
+
+describe('when tiles arrive while others are still without an answer', () => {
+	const slow = {};
+	const other = {};
+
+	function arriveLate() {
+		const watched = watch();
+		watched.map.allDone = false;
+		watched.map.fire('sourcedataloading', { tile: slow });
+		watched.map.fire('sourcedataloading', { tile: other });
+		vi.advanceTimersByTime(10_000);
+		watched.map.fire('sourcedata', { tile: LOADED });
+		expect(watched.onchange.mock.calls).toEqual([[true], [false]]);
+		return watched;
+	}
+
+	test('those get 10 more seconds, then all are loaded anew', () => {
+		const { map, onchange } = arriveLate();
+		map.fire('sourcedata', { tile: Object.assign(slow, LOADED) });
+		// Fails at last, which leaves its place empty.
+		map.fire('error', { tile: other });
+		vi.advanceTimersByTime(9_999);
+		expect(map.addSource).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1);
+		expect(map.addSource).toHaveBeenCalledOnce();
+		expect(onchange.mock.calls).toEqual([[true], [false], [true]]);
+
+		map.fire('sourcedata', { tile: LOADED });
+		expect(onchange.mock.lastCall).toEqual([false]);
+	});
+
+	test('nothing is loaded anew if they arrive or are no longer needed', () => {
+		const { map, onchange } = arriveLate();
+		map.fire('sourcedataloading', { tile: {} });
+		map.fire('sourcedata', { tile: Object.assign(slow, LOADED) });
+		map.fire('sourcedataabort', { tile: other });
+		vi.advanceTimersByTime(200_000);
+		expect(map.addSource).not.toHaveBeenCalled();
+		expect(onchange).toHaveBeenCalledTimes(2);
+	});
 });
 
 test('a hidden tab does not ask', async () => {
@@ -198,5 +314,5 @@ test('leaving during an attempt aborts it and starts no other', async () => {
 	expect(signal?.aborted).toBe(true);
 	await vi.advanceTimersByTimeAsync(200_000);
 	expect(ask).toHaveBeenCalledOnce();
-	expect(map.setUrl).not.toHaveBeenCalled();
+	expect(map.addSource).not.toHaveBeenCalled();
 });

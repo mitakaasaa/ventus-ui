@@ -32,6 +32,9 @@ export const LABEL_LAYERS = ['places', 'continents'] as const;
 /** The source with the detailed map. */
 export const TILES = 'tiles';
 
+/** Higher levels only add details that are not drawn here. */
+export const TILES_MAX_ZOOM = 10;
+
 /** The source and the layer with the outlines that stand in for the detailed map. */
 const OUTLINES = 'outlines';
 
@@ -107,6 +110,27 @@ export function hideOutlines(
 	map.setPaintProperty('land', 'background-color', colours.land);
 }
 
+/**
+ * Loads the detailed map anew, from its TileJSON on. This needs a new source: in the old one MapLibre
+ * keeps waiting for tiles without an answer, also after `setUrl`. Every layer stays in its place.
+ */
+export function renewTiles(
+	map: Pick<GlobeMap, 'getStyle' | 'addSource' | 'addLayer' | 'removeSource' | 'removeLayer'>
+): void {
+	const { layers, sources } = map.getStyle();
+	const source = sources[TILES];
+	if (!source) return;
+	const isOfTiles = (layer: (typeof layers)[number]) => 'source' in layer && layer.source === TILES;
+
+	for (const layer of layers) if (isOfTiles(layer)) map.removeLayer(layer.id);
+	map.removeSource(TILES);
+	map.addSource(TILES, source);
+	// From the top down, so that the next higher layer is always there already.
+	for (const [index, layer] of [...layers.entries()].toReversed()) {
+		if (isOfTiles(layer)) map.addLayer(layer, layers[index + 1]?.id);
+	}
+}
+
 /** Black land in a nearly black sea, with thin lines of light. Every layer costs drawing time. */
 export function globeStyle({
 	colours,
@@ -126,8 +150,7 @@ export function globeStyle({
 		// Without an address for `glyphs` no font comes from others.
 		'font-faces': fonts,
 		sources: {
-			// Higher levels only add details that are not drawn here.
-			[TILES]: { type: 'vector', url: tilesUrl, maxzoom: 10 },
+			[TILES]: { type: 'vector', url: tilesUrl, maxzoom: TILES_MAX_ZOOM },
 			pole: {
 				type: 'geojson',
 				data: {

@@ -10,6 +10,7 @@ import {
 	globeStyle,
 	hideOutlines,
 	LABEL_LAYERS,
+	renewTiles,
 	setLabelLanguage,
 	showOutlines,
 	type GlobeColours
@@ -170,6 +171,41 @@ describe('what is drawn', () => {
 		expect(drawnAt(3)).toEqual(['country', 'city', 'town']);
 		expect(drawnAt(7)).toEqual(['city', 'town']);
 	});
+});
+
+test('loading the tiles anew keeps every layer in its place, also those of others', () => {
+	const style = styleIn('ru');
+	const own = { id: 'own', type: 'circle', source: 'own' } as const;
+	style.layers.splice(5, 0, own);
+	const before = structuredClone(style);
+	const calls: string[] = [];
+
+	renewTiles({
+		getStyle: () => structuredClone(style),
+		removeLayer: (id) => {
+			style.layers = style.layers.filter((one) => one.id !== id);
+		},
+		removeSource: (id) => {
+			// MapLibre refuses to remove a source in use.
+			expect(style.layers.filter((one) => 'source' in one && one.source === id)).toEqual([]);
+			delete style.sources[id];
+			calls.push(`remove ${id}`);
+		},
+		addSource: (id, source) => {
+			style.sources[id] = source as StyleSpecification['sources'][string];
+			calls.push(`add ${id}`);
+		},
+		addLayer: (added, beforeId) => {
+			const index = beforeId
+				? style.layers.findIndex((one) => one.id === beforeId)
+				: style.layers.length;
+			expect(index).toBeGreaterThanOrEqual(0);
+			style.layers.splice(index, 0, added as StyleSpecification['layers'][number]);
+		}
+	} as Parameters<typeof renewTiles>[0]);
+
+	expect(calls).toEqual(['remove tiles', 'add tiles']);
+	expect(style).toEqual(before);
 });
 
 describe('the outlines', () => {

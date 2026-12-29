@@ -20,6 +20,21 @@ const NO_TILES = {
 const EVERY_TILE = /^https:\/\/tiles\.openfreemap\.org\/planet\/.+\.pbf$/;
 const never = () => new Promise<never>(() => {});
 
+function tileJson(): Answer {
+	const [first] = tiles;
+	if (!first) throw new Error('no TileJSON');
+	return first[1] as Answer;
+}
+
+/** The TileJSON always answers. The tiles do while `works`, all with the same saved content. */
+function withTiles(works: () => boolean, otherwise: () => Answer | Promise<never>): Answers {
+	const saved = tiles.find(([address]) => String(address).endsWith('/1/1/0.pbf'))?.[1] as Answer;
+	return [
+		[TILES_URL, tileJson()],
+		[EVERY_TILE, () => (works() ? saved : otherwise())]
+	];
+}
+
 /** Opens the globe, adds a layer in place of the stations, and shortens the waiting times if given. */
 async function openGlobe(
 	site: Site,
@@ -102,6 +117,24 @@ async function expectDetailedMap(page: Page): Promise<void> {
 		}))
 	).toEqual({ layer: undefined, source: undefined });
 	await waitForStation(page);
+}
+
+/** Waits until each tile in view has data. A failed tile would count as loaded for MapLibre. */
+async function expectNoTileMissing(page: Page): Promise<void> {
+	await page.waitForFunction(() => {
+		const map = window.__ventusMap;
+		if (!map?.getSource('tiles') || !map.isSourceLoaded('tiles')) return false;
+		const drawn = new Set(
+			map.querySourceFeatures('tiles', { sourceLayer: 'water' }).map((feature) => {
+				// Set by MapLibre, but missing in its types.
+				const { x, y, z } = Reflect.get(feature, 'tile') as Record<'x' | 'y' | 'z', number>;
+				return `${z}/${x}/${y}`;
+			})
+		);
+		return map
+			.coveringTiles({ tileSize: 512, maxzoom: 10 })
+			.every(({ canonical: { z, x, y } }) => drawn.has(`${z}/${x}/${y}`));
+	});
 }
 
 /** Counts from now on the frames, once the globe has drawn none for a second. */
@@ -195,50 +228,109 @@ test('a server that works at a later attempt brings the detailed map and is then
 	expect(asked).toBe(before);
 });
 
-test('tiles that fail at first and work at a later attempt bring the detailed map', async ({
-	startSite
-}) => {
-	const [tileJson, ...rest] = tiles;
-	if (!tileJson) throw new Error('no TileJSON');
-	let works = false;
-	const page = await openGlobe(
-		await startSite(),
-		[
-			tileJson,
-			...rest.map(
-				([address, answer]) =>
-					[address, () => (works ? (answer as Answer) : { status: 500 })] as const
-			)
-		],
-		{ retry: 500 }
-	);
-	await expectOutlines(page);
-
-	works = true;
-
-	await expectDetailedMap(page);
-});
-
-test.for<[string, () => { status: number } | Promise<never>]>([
-	['fails', () => ({ status: 500 })],
-	['does not answer', never]
+test.for<[string, () => Answer | Promise<never>]>([
+	['fail', () => ({ status: 500 })],
+	['do not exist', () => ({ status: 404 })],
+	['get no answer', never]
 ])(
-	'while the tile server %s, no frames are drawn, also during further attempts',
+	'tiles that %s at first and work at a later attempt bring the detailed map',
 	async ([, outcome], { startSite }) => {
+		let works = false;
+		const page = await openGlobe(
+			await startSite(),
+			withTiles(() => works, outcome),
+			{
+				answer: 500,
+				retry: 500
+			}
+		);
+		await expectOutlines(page);
+		const order = await page.evaluate(() => window.__ventusMap?.getLayersOrder() ?? []);
+
+		works = true;
+
+		await expectDetailedMap(page);
+		await expectNoTileMissing(page);
+		// The layers are where they were, without the outlines.
+		expect(await page.evaluate(() => window.__ventusMap?.getLayersOrder())).toEqual(
+			order.filter((id) => id !== 'outlines')
+		);
+	}
+);
+
+test.for<[string, () => Answer | Promise<never>]>([
+	['failed', () => ({ status: 503 })],
+	['got no answer', never]
+])(
+	'if moving the globe brings the first tile, those in view that %s are loaded too',
+	async ([, outcome], { startSite }) => {
+		let works = false;
+		const page = await openGlobe(
+			await startSite(),
+			withTiles(() => works, outcome),
+			{
+				answer: 1_000,
+				// No attempt comes to help.
+				retry: 600_000
+			}
+		);
+		await expectOutlines(page);
+		await page.evaluate(() => window.__ventusMap?.jumpTo({ center: [45, 45], zoom: 4 }));
+		await page.evaluate(() => window.__ventusMap?.redraw());
+		const view = () =>
+			page.evaluate(
+				() =>
+					window.__ventusMap
+						?.coveringTiles({ tileSize: 512, maxzoom: 10 })
+						.map(({ canonical: { z, x, y } }) => `${z}/${x}/${y}`) ?? []
+			);
+		const before = await view();
+
+		works = true;
+		await page.evaluate(() => window.__ventusMap?.jumpTo({ center: [15, 45] }));
+
+		// Some tiles are new, and some are left over: else this would test nothing.
+		const after = await view();
+		expect(after.some((tile) => !before.includes(tile))).toBe(true);
+		expect(after.some((tile) => before.includes(tile))).toBe(true);
+		await expectNoTileMissing(page);
+		await expectDetailedMap(page);
+	}
+);
+
+const refused = () => 'refused' as const;
+const broken = () => ({ status: 500 });
+test.for<[string, () => Answer | 'refused' | Promise<never>, 'TileJSON' | 'tiles']>([
+	['TileJSON fails', broken, 'TileJSON'],
+	['TileJSON gets no answer', never, 'TileJSON'],
+	['tiles fail', broken, 'tiles'],
+	['tiles do not exist', () => ({ status: 404 }), 'tiles'],
+	['tiles are refused', refused, 'tiles'],
+	['tiles get no answer', never, 'tiles']
+])(
+	'while the %s, no frames are drawn, also during further attempts',
+	async ([, outcome, part], { startSite }) => {
 		let asked = 0;
 		const answer = () => {
 			asked++;
-			return outcome();
+			return part === 'TileJSON' ? outcome() : tileJson();
 		};
-		const page = await openGlobe(await startSite(), [[TILES_URL, answer]], {
-			answer: 500,
-			retry: 500
-		});
+		const page = await openGlobe(
+			await startSite(),
+			[
+				[TILES_URL, answer],
+				[EVERY_TILE, outcome]
+			],
+			{
+				answer: 500,
+				retry: 500
+			}
+		);
 		await expectOutlines(page);
 		const frames = await countFrames(page);
 
 		const before = asked;
-		await expect.poll(() => asked, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + 3);
+		await expect.poll(() => asked, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + 4);
 
 		expect(await frames()).toBe(0);
 		// So that a count of 0 cannot come from an event that never arrives.
