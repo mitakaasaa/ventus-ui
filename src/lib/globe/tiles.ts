@@ -190,6 +190,11 @@ export function watchTiles(
 		onchange(true);
 	}
 
+	/**
+	 * Over an HTTP/1.1 tile server, if tiles hang and the globe is moved, the map's hanging requests
+	 * hold all connections of the browser and the map comes back only after a reload. A tile server
+	 * with HTTP/2 does not have this. Accepted by the product owner on 2026-12-29.
+	 */
 	async function tryAgain(): Promise<void> {
 		renewed = false;
 		const { signal } = attempt;
