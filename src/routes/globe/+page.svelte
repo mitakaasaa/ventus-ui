@@ -5,6 +5,7 @@
 	import { getLanguage } from '../../lib/i18n';
 	import { sectionNames } from '../../lib/navigation/messages';
 	import { NetworkLoader } from '../../lib/network/load.svelte';
+	import CardPopover from '../../lib/stations/CardPopover.svelte';
 	import { addStations } from '../../lib/stations/layer';
 	import Legend from '../../lib/stations/Legend.svelte';
 	import { stationTexts } from '../../lib/stations/messages';
@@ -43,5 +44,9 @@
 				<p role="status">{loader.state.kind === 'waiting' ? t.waiting : t.loading}</p>
 			{/if}
 		</div>
+	{/if}
+
+	{#if map && network}
+		<CardPopover {map} {network} />
 	{/if}
 </div>

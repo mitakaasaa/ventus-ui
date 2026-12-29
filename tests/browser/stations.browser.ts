@@ -1,43 +1,18 @@
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
-import { savedNetwork, type Network, type Row } from './fake-backend.ts';
-import { openGlobe, settle, stationsDrawn } from './globe.ts';
+import { savedNetwork } from './fake-backend.ts';
+import {
+	jump,
+	MIDDLE,
+	networkAt,
+	openGlobe,
+	OPPOSITE,
+	settle,
+	stationsDrawn,
+	type Place
+} from './globe.ts';
 import { test } from './site.ts';
 import { savedTiles, TILES_URL } from './tiles.ts';
-
-type Place = readonly [lng: number, lat: number];
-
-/** The middle of the first view, and the place on the other side of the globe. */
-const MIDDLE: Place = [5, 48];
-const OPPOSITE: Place = [-175, -48];
-
-/** A network with one station at each place. Its id is the name that the test gives it. */
-async function networkAt(
-	places: Readonly<Record<string, { at: Place; temperature?: number }>>
-): Promise<Network> {
-	const { sources, stations, current } = await savedNetwork();
-	const [station, measured] = [stations[0], current.find((row) => row.temperature != null)];
-	const rows = Object.entries(places)
-		.toSorted(([a], [b]) => (a < b ? -1 : 1))
-		.map(([name, { at, temperature = null }]) => ({
-			place: { station: name, name, source: 'dmi', lon: at[0], lat: at[1] },
-			temperature
-		}));
-	return {
-		sources,
-		stations: rows.map(({ place }): Row => ({ ...station, ...place })),
-		current: rows.map(({ place, temperature }): Row => ({ ...measured, ...place, temperature }))
-	};
-}
-
-function jump(page: Page, center: Place, zoom?: number): Promise<void> {
-	return page
-		.evaluate((to) => void window.__ventusMap?.jumpTo(to), {
-			center: [...center] as [number, number],
-			...(zoom !== undefined && { zoom })
-		})
-		.then(() => settle(page));
-}
 
 /** The stations that MapLibre finds where this place is on the screen, with their colours. */
 function found(page: Page, [lng, lat]: Place): Promise<{ station: string; colour: string }[]> {
