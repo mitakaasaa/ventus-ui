@@ -1,0 +1,157 @@
+# ventus-ui: plan
+
+Status: approved
+Approved on: 2026-12-29, all phases; phase 1 is next
+
+## In short
+- A fast web interface in a restrained neon style on black for the running service ventus-meteo. For people who want to see current weather at stations and how well the stations work.
+- Next is phase 1: an interactive globe with all stations (about 19,000), a card with status and measurements on hover, and a simple start page.
+- Then: filters, live updates and station history (phase 2), the monitoring page with charts (phase 3), the full start page, guides and polish (phase 4).
+- The globe uses MapLibre and TypeScript, not Blood: the graphics card does the work, and Blood is an early pre-alpha.
+- A small Bun server of our own stands between the browser and ventus-meteo. The backend is not changed.
+- Interface in English and Russian. Made for PCs, readable on phones.
+- Not included: weather events, accounts, own rules, hosting.
+
+## Problem and goal
+ventus-meteo serves measurements of about 19,000 stations in Canada, Europe and some other places, but only over REST and MQTT. To see anything, one has to write requests by hand. Afterwards a person opens a page, sees the weather on a globe, and finds out in a few clicks which stations are late, silent or broken.
+
+## Success criteria
+- A person finds the current temperature at a station near a given city without reading instructions.
+- A person finds out when a given station was silent in the last 30 days, and compares the delays of several stations.
+- On the reference computer (Intel i5-10210U, integrated Intel UHD graphics, 8 GB memory, Firefox) the globe turns smoothly, and it draws nothing while nobody touches it and no data arrives. Numbers are in the requirements.
+
+## Scope
+**In:**
+- Start page with navigation and a description of the project.
+- Weather page: globe, filters, station card, station history.
+- Monitoring page: station table, charts of delay, silence and sensor faults, summary of the network.
+- Own server that collects, keeps and compresses the data for the browser.
+- English and Russian interface. User and developer documentation in English.
+
+**Out:**
+- Weather events and rules (a later direction), accounts and API keys of users.
+- Hosting and deployment. The project runs locally.
+- Forecasts, and areas of colour between stations. The latter needs real computation on the processor and would be a fair experiment for Blood later.
+- An exact count of implausible measurements: the backend stores periods of faults, not counts.
+- Changes in ventus-meteo. Only its roadmap gets an entry about direct use from browsers.
+- A light theme. An interface designed for phones.
+
+## Business notes
+Market analysis skipped: an open, non-commercial project under MIT or Apache 2.0, at the user's choice. Running costs: none while it runs locally.
+Legal limits:
+- Almost all weather services require that they are named where their data is shown. `/v1/sources` returns the texts.
+- The map requires credit to OpenFreeMap, OpenMapTiles and OpenStreetMap.
+
+## Technical frame
+- Stack: TypeScript, Svelte 5 with SvelteKit, Tailwind CSS 4, Bun as runtime and package manager, Vitest (run by Bun) for tests. Node.js is not installed and must not be needed.
+- Globe: MapLibre GL JS with globe projection and a map style of our own. Map data: vector tiles of OpenFreeMap (https://tiles.openfreemap.org/planet).
+- Charts: uPlot (22 KB compressed) for lines over time; timelines and bars are our own SVG. No other chart library.
+- No database. The server keeps the network in memory.
+- The browser talks only to our server and to OpenFreeMap, never to ventus-meteo.
+- Backend: https://ventus-meteo.duckdns.org, address changeable by an environment variable. Contract: `GET /openapi.json` there. It may change without notice until its first release, so answers are checked when read.
+- Facts about the backend, measured on 2026-12-29:
+  - The whole network is 19 pages of `/v1/stations` (18,720 stations) and 17 pages of `/v1/current` (16,633 stations), together 11.3 MB of JSON, about 1.2 MB with gzip.
+  - 60 requests a minute for each address, `/v1/history` counts as 5. Above it 429 with `Retry-After`.
+  - No CORS headers. MQTT only over TCP with TLS, which browsers cannot use.
+  - About 2,100 stations have the status `unknown` and mostly no measurement. About 1,450 stations share their coordinates with another one.
+  - The delay history that we looked at begins on 2026-12-20. Longer periods are empty before that.
+- Must not change: data keeps the values, units (SI, °C, hPa) and UTC times of the backend. Times are shown in the viewer's time zone, with the zone visible.
+- Tests never call the real backend or the tile server: they use saved answers.
+
+## Phases
+
+### Phase 1: Globe with live stations
+- Goal: a person opens the site locally, turns the globe and reads the current measurements of any station.
+- Now: nothing exists, not even a repository. Measurements can only be read with requests by hand.
+- Afterwards: after one command the site opens in the browser. The start page says what this is and leads to the globe. The globe shows countries, cities and all stations as glowing points coloured by temperature. Pointing at a station opens a card with its status and measurements.
+- How to check it: start the site as the README says, open the globe, turn it to Slovakia, zoom in, point at a station and compare the card with `/v1/current/{station}` of the backend.
+- Depends on: -
+
+#### R1: The project can be started from a fresh clone with the commands in the README.
+- [ ] After `git clone`, installing and starting take at most three commands, all with Bun, without Node.js.
+- [ ] The repository has the files LICENSE-MIT and LICENSE-APACHE, and the README names both, what the project does and that the weather data belongs to the weather services.
+- [ ] Formatter, linter, type check and tests each have a command, and all pass. GitHub runs them for every pull request.
+
+#### R2: Our server keeps the whole network in memory and gives it to the browser in one compressed answer.
+- [ ] One request of the browser returns all stations with name, source, coordinates, elevation, status, time of the last measurement and all current measurements.
+- [ ] The answer is compressed and at most 1 MB for the network saved on 2026-12-29.
+- [ ] The server reads the network again every 2 minutes and uses for this at most 40 requests per pass, however many browsers are open.
+- [ ] On 429 it waits as long as `Retry-After` says. On an error or after 20 seconds without an answer it tries again later and keeps the last complete network.
+- [ ] A pass that fails half-way never replaces the last complete network.
+- [ ] The answer says when the data was read. Before the first successful pass the server answers 503 with a clear message.
+- [ ] A station with missing or unexpected fields does not stop the others from being shown.
+
+#### R3: The globe can be turned and zoomed and shows continents, countries and cities.
+- [ ] Dragging turns it, the wheel and the buttons zoom. The keyboard works too: arrows turn, plus and minus zoom.
+- [ ] Country borders and names are visible from afar, more cities appear with zooming, and labels do not overlap.
+- [ ] The style is black with thin glowing lines, according to R6.
+- [ ] If the tile server does not answer, stations and country outlines are still visible, and a message says that the detailed map is missing.
+- [ ] If the browser has no WebGL2, the page says so instead of staying empty.
+- [ ] The credit to OpenFreeMap, OpenMapTiles and OpenStreetMap is visible on the globe.
+
+#### R4: All stations are on the globe at their coordinates, and pointing at one shows its status and measurements.
+- [ ] The number of stations on the globe equals the number in the answer of our server.
+- [ ] Points are coloured by temperature, with a legend. Stations without a temperature are grey.
+- [ ] Stations on the far side of the globe are not visible and do not react.
+- [ ] The card appears within 100 ms and shows name, source, status in words, all measurements that exist with units, and the age of the measurement. A missing measurement is left out, never shown as 0.
+- [ ] A station without any measurement shows its status and "no data yet".
+- [ ] If several stations share a point, the card lists all of them.
+- [ ] The card is completely visible also at the edge of the window. On a touch screen a tap opens it.
+- [ ] The credit required by the source of the station (`notice` from `/v1/sources`) can be reached from the card.
+
+#### R5: The globe is smooth and does not load the computer when idle.
+- [ ] With `?debug` in the address the page shows frames per second, the longest frame and the number of frames drawn.
+- [ ] On the reference computer, in a full-screen Firefox window, turning the globe for 10 seconds with all stations visible gives at least 50 frames per second on average and no frame over 100 ms. The user measures this at the sprint review.
+- [ ] While nobody touches the globe and no data arrives, it draws no frames for 10 seconds.
+- [ ] In a hidden tab nothing is drawn.
+- [ ] The code of the globe is loaded only on the page with the globe.
+
+#### R6: All pages share one look and one navigation.
+- [ ] Colours, fonts, spacing and glow are defined in one place. The background is black or nearly black, with at most two neon accent colours besides the colours of data.
+- [ ] Text has a contrast of at least 4.5:1, focus by keyboard is visible, and no information is given by colour alone.
+- [ ] Animation appears only as a reaction to an action or new data, and is off when the system asks for reduced motion.
+- [ ] The start page has a short description and links to the sections. Monitoring is marked as coming later.
+- [ ] Fonts are part of the project, not loaded from others.
+
+#### R7: The interface is in English and Russian.
+- [ ] The first visit uses the language of the browser: Russian if it is Russian, otherwise English. A switch changes it and is remembered.
+- [ ] All texts, numbers, dates and the names of countries and cities on the globe follow the language. Where the map has no Russian name, the local or English one appears. Station names stay as the source gives them.
+- [ ] A text missing in one of the languages makes a check fail.
+
+### Phase 2: Filters, live updates and station history
+Goal: a person narrows the globe down to what interests them and sees how the weather at a station has changed. Rough outline:
+- Side menu: filter by source, status, and range of a measurement; choice of the measurement that colours the points, or status; layers of the map on and off; number of matching stations; reset. The choice is kept in the address, so a view can be shared.
+- Search by station name and id, which moves the globe there.
+- New data appears without reloading. Our server sends only what has changed.
+- A click pins a panel: all measurements, charts over 24 hours and 7 days, link to the station in monitoring. History is requested through our server, which remembers answers for a short time because of the limit of the backend.
+
+### Phase 3: Monitoring
+Goal: a person sees which stations have problems and since when. Rough outline:
+- Summary of the network: number of stations by status and by source, faults now by kind and source, stations that have been silent the longest.
+- Table of all stations with status, source, delay, last measurement and faults; filter, search and sorting; smooth with 19,000 rows.
+- For up to 5 chosen stations over 24 hours, 7, 30 or 90 days: line chart of delay, timeline of silence with total time and cause, timeline and number of sensor faults by kind (`stuck`, `spikes`, `implausible`, `silent`).
+- The choice is kept in the address. Periods without data are shown as such, not as zero.
+
+### Phase 4: Start page, guides and polish
+Goal: somebody who has never heard of the project understands it and can use and start it. Rough outline:
+- Full start page: what the project is, sections, live numbers of the network, sources and their licences.
+- Readable on phones: every page works at a width of 360 px.
+- User guides, developer documentation, screenshots in the README.
+- Measurements of speed on all pages, and fixes of what they show.
+
+## Risks
+- The globe is not smooth on integrated graphics: phase 1 measures it first. If it fails, we lower the resolution while the globe moves, then the glow, then the number of points from afar.
+- OpenFreeMap has no guarantee and may stop: R3 requires a globe that is usable without it. The address of the tiles is a setting, and OpenFreeMap can be hosted by ourselves.
+- The backend changes its answers without notice: answers are checked when read, and the tests use saved ones.
+- History of several stations uses up the limit of the backend: our server remembers answers and waits when told to. If that is not enough, a key raises the limit to 600 requests a minute.
+- Software rendering in automated tests says nothing about real speed: speed is measured by the user on the reference computer.
+
+## Assumptions
+- The repository is `ventus-ui` in the account `mitakaasaa`, public.
+- Points are coloured by temperature by default.
+- Data that is up to 2 minutes older than in the backend is fresh enough, as most stations report every 10 to 60 minutes.
+- Up to 5 stations can be compared in one chart: more lines cannot be told apart.
+- Units are fixed: °C, m/s, hPa, %, mm, m.
+- Browsers: current versions of Firefox, Chrome, Edge and Safari.
+
+Decisions and their reasons are in `.scrum/decisions.md`.
