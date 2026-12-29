@@ -29,7 +29,7 @@ To use another address, set `HOST` and `PORT`: `PORT=8080 bun run start`.
 | `bun run test`         | Runs the tests                                        |
 | `bun run test:browser` | Builds the site and tests it in the installed Firefox |
 
-`test:browser` looks for Firefox at `/usr/bin/firefox`; set `FIREFOX_PATH` if it is elsewhere.
+`test:browser` looks for Firefox at `/usr/bin/firefox`; set `FIREFOX_PATH` if it is elsewhere. On a computer without a display, start it with `xvfb-run`: Firefox has no WebGL2 there otherwise.
 
 GitHub runs lint, check, test, build and test:browser for every pull request.
 

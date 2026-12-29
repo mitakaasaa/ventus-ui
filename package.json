@@ -14,7 +14,7 @@
 		"lint": "bun --bun eslint . && bun --bun prettier --check .",
 		"check": "bun --bun svelte-kit sync && bun --bun svelte-check --fail-on-warnings",
 		"test": "bun --bun vitest run",
-		"test:browser": "bun --bun vitest run --config vitest.browser.config.ts"
+		"test:browser": "bun --bun svelte-kit sync && bun --bun vitest run --config vitest.browser.config.ts"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
