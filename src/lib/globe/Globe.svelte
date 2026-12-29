@@ -20,6 +20,8 @@
 	import { FIRST_CENTER, firstZoom, lowestZoom, TILT } from './view';
 	import { hasWebGl2, isWebGlError } from './webgl';
 
+	type DebugDisplay = typeof import('./DebugDisplay.svelte').default;
+
 	interface Props {
 		/** Called once, when sources and layers can be added. Does not wait for the tiles. */
 		onready?: (map: GlobeMap) => void;
@@ -38,6 +40,8 @@
 	let tilesMissing = $state(false);
 	let canZoomIn = $state(true);
 	let canZoomOut = $state(true);
+	/** Only with `?debug` in the address. */
+	let debug = $state.raw<{ Display: DebugDisplay; map: GlobeMap }>();
 
 	async function loadMapLibre() {
 		const [maplibre] = await Promise.all([
@@ -47,6 +51,17 @@
 		// After the build the library does not find its worker by itself.
 		maplibre.setWorkerUrl(workerUrl);
 		return maplibre;
+	}
+
+	/** Without the display the globe still works, so it is only reported if that cannot be loaded. */
+	async function loadDebugDisplay(): Promise<DebugDisplay | undefined> {
+		if (!new URLSearchParams(location.search).has('debug')) return undefined;
+		try {
+			return (await import('./DebugDisplay.svelte')).default;
+		} catch (error) {
+			console.error(error);
+			return undefined;
+		}
 	}
 
 	/** A ratio of 2 means four times the pixels: too many for weak graphics, and hardly to be seen. */
@@ -133,10 +148,12 @@
 				failure = 'noWebGl';
 				return;
 			}
-			const maplibre = await loadMapLibre();
+			const [maplibre, Display] = await Promise.all([loadMapLibre(), loadDebugDisplay()]);
 			if (gone) return;
 			const colours = readColours();
 			const globe = (created = createMap(maplibre, colours));
+			// Before the first frame, so that all of them are counted.
+			if (Display) debug = { Display, map: globe };
 			globe.on('move', () => noteZoomLimits(globe));
 			// MapLibre itself writes errors to the console only as long as nobody listens to them.
 			globe.on('error', ({ error }) => console.error(error));
@@ -194,6 +211,12 @@
 	{/if}
 
 	<div class="pointer-events-none absolute inset-0.5 flex flex-col justify-end">
+		{#if debug}
+			<!-- Above the buttons, because the page and the message use the other corners. -->
+			<div class="pointer-events-auto mb-2 max-w-full self-end">
+				<debug.Display map={debug.map} />
+			</div>
+		{/if}
 		<div class="flex items-end justify-between">
 			{#if !failure}
 				<!-- Always there, because screen readers only announce what changes inside of it. -->

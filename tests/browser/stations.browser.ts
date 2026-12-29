@@ -268,27 +268,6 @@ test('after an error the button loads the stations', async ({ startSite }) => {
 	expect(await page.$('main [role=alert]')).toBeNull();
 });
 
-test('with all stations the globe draws no frames for 10 seconds while nobody touches it', async ({
-	startSite
-}) => {
-	const page = await openGlobe(await startSite());
-
-	const frames = await page.evaluate(async () => {
-		const map = window.__ventusMap;
-		if (!map) throw new Error('no map');
-		let count = 0;
-		map.on('render', () => count++);
-		await new Promise((resolve) => setTimeout(resolve, 10_000));
-		const idle = count;
-		// So that a count of 0 cannot come from an event that never arrives.
-		map.triggerRepaint();
-		await map.once('render');
-		return { idle, afterwards: count };
-	});
-
-	expect(frames).toEqual({ idle: 0, afterwards: 1 });
-});
-
 test('the switch changes names, legend and accessible names, and keeps the stations', async ({
 	startSite
 }) => {

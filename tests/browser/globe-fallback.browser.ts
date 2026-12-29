@@ -3,7 +3,7 @@ import type { Page } from 'puppeteer-core';
 import { beforeAll, expect } from 'vitest';
 import type { TileWaits } from '../../src/lib/globe/tiles.ts';
 import { savedNetwork } from './fake-backend.ts';
-import { stationsDrawn } from './globe.ts';
+import { overlaps, PARTS, stationsDrawn } from './globe.ts';
 import { test as base, type Answer, type PageOptions, type Site } from './site.ts';
 import {
 	savedTiles,
@@ -434,31 +434,7 @@ test.for([
 			await page.click(`header button[lang=${language}]`);
 			await waitForMessage(page, NO_TILES[language]);
 
-			const covered = await page.evaluate(() => {
-				const boxes = {
-					message: '.globe [role=status] p',
-					legend: 'section',
-					buttons: '.globe div:has(> button)',
-					credit: '.globe p:has(a)'
-				};
-				const found = Object.entries(boxes).map(([name, selector]) => {
-					const box = document.querySelector(selector)?.getBoundingClientRect();
-					if (!box?.width) throw new Error(`no ${name}`);
-					return { name, box };
-				});
-				// Boxes that touch may overlap by a rounding error.
-				return found.flatMap(({ name, box: a }, i) =>
-					found
-						.slice(i + 1)
-						.filter(
-							({ box: b }) =>
-								Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-								Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
-						)
-						.map((other) => `${name} and ${other.name}`)
-				);
-			});
-			expect(covered).toEqual([]);
+			expect(await overlaps(page, PARTS)).toEqual([]);
 		}
 	}
 );

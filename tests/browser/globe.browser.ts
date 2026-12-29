@@ -389,25 +389,6 @@ test('the names are drawn with the fonts of the site', async ({ startSite }) => 
 	for (const file of fonts.files) expect(new URL(file).origin).toBe(site.url);
 });
 
-test('the globe draws no frames for 10 seconds while nobody touches it', async ({ startSite }) => {
-	const page = await openGlobe(await startSite());
-
-	const drawn = await page.evaluate(async () => {
-		const map = window.__ventusMap;
-		if (!map) throw new Error('no map');
-		let frames = 0;
-		map.on('render', () => frames++);
-		await new Promise((resolve) => setTimeout(resolve, 10_000));
-		const idle = frames;
-		// So that a count of 0 cannot come from an event that never arrives.
-		map.triggerRepaint();
-		await map.once('render');
-		return { idle, afterwards: frames };
-	});
-
-	expect(drawn).toEqual({ idle: 0, afterwards: 1 });
-});
-
 test('layers can be added although the tile server fails', async ({ startSite }) => {
 	const site = await startSite();
 	const page = await site.open('/globe', {

@@ -24,15 +24,49 @@ export async function stationsDrawn(page: Page): Promise<void> {
 }
 
 /** Opens the globe with the saved tiles, and waits until it is drawn with its stations. */
-export async function openGlobe(site: Site, options: PageOptions = {}): Promise<Page> {
+export async function openGlobe(
+	site: Site,
+	options: PageOptions = {},
+	path = '/globe'
+): Promise<Page> {
 	// A page that comes before the data of our server would wait 5 seconds and ask again.
 	await expect
 		.poll(async () => (await fetch(`${site.url}/api/network`)).status, { timeout: 15_000 })
 		.toBe(200);
-	const page = await site.open('/globe', { answers: await savedTiles(), ...options });
+	const page = await site.open(path, { answers: await savedTiles(), ...options });
 	await stationsDrawn(page);
 	return page;
 }
+
+/** Which of the elements at these selectors cover each other. Throws if one is not there. */
+export function overlaps(page: Page, selectors: Readonly<Record<string, string>>) {
+	return page.evaluate((all) => {
+		const found = Object.entries(all).map(([name, selector]) => {
+			const box = document.querySelector(selector)?.getBoundingClientRect();
+			if (!box?.width) throw new Error(`no ${name}`);
+			return { name, box };
+		});
+		// Boxes that touch may overlap by a rounding error.
+		return found.flatMap(({ name, box: a }, i) =>
+			found
+				.slice(i + 1)
+				.filter(
+					({ box: b }) =>
+						Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+						Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+				)
+				.map((other) => `${name} and ${other.name}`)
+		);
+	}, selectors);
+}
+
+/** The parts that lie on the globe while the detailed map is missing. */
+export const PARTS = {
+	message: '.globe [role=status] p',
+	legend: 'section:has([role=img])',
+	buttons: '.globe div:has(> button[aria-label])',
+	credit: '.globe p:has(a)'
+};
 
 export type Place = readonly [lng: number, lat: number];
 
