@@ -18,17 +18,20 @@ To use another address, set `HOST` and `PORT`: `PORT=8080 bun run start`.
 
 ## Development
 
-| Command          | What it does                                    |
-| ---------------- | ----------------------------------------------- |
-| `bun run dev`    | Development server that reloads on every change |
-| `bun run build`  | Builds the site into `build/`                   |
-| `bun run serve`  | Serves the built site, without opening it       |
-| `bun run format` | Formats all files                               |
-| `bun run lint`   | Checks the code with ESLint and the formatting  |
-| `bun run check`  | Checks the types                                |
-| `bun run test`   | Runs the tests                                  |
+| Command                | What it does                                          |
+| ---------------------- | ----------------------------------------------------- |
+| `bun run dev`          | Development server that reloads on every change       |
+| `bun run build`        | Builds the site into `build/`                         |
+| `bun run serve`        | Serves the built site, without opening it             |
+| `bun run format`       | Formats all files                                     |
+| `bun run lint`         | Checks the code with ESLint and the formatting        |
+| `bun run check`        | Checks the types                                      |
+| `bun run test`         | Runs the tests                                        |
+| `bun run test:browser` | Builds the site and tests it in the installed Firefox |
 
-GitHub runs lint, check, test and build for every pull request.
+`test:browser` looks for Firefox at `/usr/bin/firefox`; set `FIREFOX_PATH` if it is elsewhere.
+
+GitHub runs lint, check, test, build and test:browser for every pull request.
 
 ## Licence
 
