@@ -1,0 +1,148 @@
+/*
+ * The look of every page and of the globe: restrained neon on black.
+ * This file is the only place where colours, fonts, sizes, spacing and glow are defined.
+ *
+ * Both font families have the SIL Open Font License, see the *-OFL.txt files in ./fonts. The files
+ * are the variable fonts of the packages @fontsource-variable/onest 6.0.1 and
+ * @fontsource-variable/tektur 6.0.1, unchanged. The ranges are repeated in index.ts for the globe;
+ * a test compares them.
+ */
+
+@font-face {
+	font-family: 'Onest';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('./fonts/onest-cyrillic.woff2') format('woff2');
+	unicode-range:
+		U+20, U+A0, U+301, U+401-40C, U+40E-44F, U+451-45C, U+45E-45F, U+490-491, U+4B0-4B1, U+2116;
+}
+
+@font-face {
+	font-family: 'Onest';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('./fonts/onest-latin-ext.woff2') format('woff2');
+	unicode-range:
+		U+20, U+A0, U+100-130, U+132-151, U+154-17F, U+181, U+186-18A, U+18E-194, U+196-199, U+19D,
+		U+1A0-1A1, U+1A4-1A5, U+1AC-1AD, U+1AF-1B0, U+1B2-1B4, U+1B7, U+1CD-1DD, U+1E6-1E7, U+1F0,
+		U+1F8-1F9, U+218-21B, U+237, U+244-245, U+24C-24D, U+253-254, U+256-257, U+259, U+25B, U+260,
+		U+263, U+268-269, U+272, U+289, U+28B-28C, U+292, U+294, U+2B7, U+2BC, U+2C7, U+2DD, U+300-301,
+		U+303-304, U+308-309, U+323, U+329, U+1E04-1E05, U+1E0C-1E0D, U+1E24-1E25, U+1E32-1E3B,
+		U+1E3E-1E3F, U+1E42-1E47, U+1E56-1E57, U+1E5A-1E5D, U+1E62-1E63, U+1E6C-1E6D, U+1E80-1E85,
+		U+1E90-1E93, U+1E9E, U+1EF2-1EF9, U+20B4, U+20B8, U+20BA, U+20BC-20BD, U+A78B-A78C;
+}
+
+@font-face {
+	font-family: 'Onest';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('./fonts/onest-latin.woff2') format('woff2');
+	unicode-range:
+		U+20-7E, U+A0-A3, U+A5, U+A7-AB, U+AE-B4, U+B6-FF, U+131, U+152-153, U+1D5-1D8, U+1DB-1DC,
+		U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+300-304, U+308-309, U+323, U+329, U+1EA0-1EA1, U+1EA4-1EAD,
+		U+1EB8-1EB9, U+1EBE-1EC7, U+1ECC-1ECD, U+1ED0-1ED9, U+2009, U+2013-2014, U+2018-201A,
+		U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212;
+}
+
+@font-face {
+	font-family: 'Tektur';
+	font-style: normal;
+	font-weight: 400 900;
+	font-display: swap;
+	src: url('./fonts/tektur-cyrillic.woff2') format('woff2');
+	unicode-range:
+		U+20, U+A0, U+301, U+401-40C, U+40E-44F, U+451-45C, U+45E-45F, U+490-491, U+4B0-4B1, U+2116;
+}
+
+@font-face {
+	font-family: 'Tektur';
+	font-style: normal;
+	font-weight: 400 900;
+	font-display: swap;
+	src: url('./fonts/tektur-latin-ext.woff2') format('woff2');
+	unicode-range:
+		U+20, U+A0, U+100-130, U+132-151, U+154-17F, U+181, U+186-18A, U+18E-194, U+196-199, U+19D,
+		U+1A0-1A1, U+1A4-1A5, U+1AC-1AD, U+1AF-1B0, U+1B2-1B4, U+1B7, U+1CD-1DD, U+1E6-1E7, U+1F0,
+		U+1F8-1F9, U+218-21B, U+237, U+244-245, U+24C-24D, U+253-254, U+256-257, U+259, U+25B, U+260,
+		U+263, U+268-269, U+272, U+289, U+28B-28C, U+292, U+294, U+2B7, U+2BC, U+2C7, U+2DD, U+300-301,
+		U+303-304, U+308-309, U+323, U+329, U+1E04-1E05, U+1E0C-1E0D, U+1E24-1E25, U+1E32-1E3B,
+		U+1E3E-1E3F, U+1E42-1E47, U+1E56-1E57, U+1E5A-1E5D, U+1E62-1E63, U+1E6C-1E6D, U+1E80-1E85,
+		U+1E90-1E93, U+1E9E, U+1EF2-1EF9, U+20B4, U+20B8, U+20BA, U+20BC-20BD, U+A78B-A78C;
+}
+
+@font-face {
+	font-family: 'Tektur';
+	font-style: normal;
+	font-weight: 400 900;
+	font-display: swap;
+	src: url('./fonts/tektur-latin.woff2') format('woff2');
+	unicode-range:
+		U+20-7E, U+A0-A3, U+A5, U+A7-AB, U+AE-B4, U+B6-FF, U+131, U+152-153, U+1D5-1D8, U+1DB-1DC,
+		U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+300-304, U+308-309, U+323, U+329, U+1EA0-1EA1, U+1EA4-1EAD,
+		U+1EB8-1EB9, U+1EBE-1EC7, U+1ECC-1ECD, U+1ED0-1ED9, U+2009, U+2013-2014, U+2018-201A,
+		U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193, U+2212;
+}
+
+/* `static` keeps the variables that no class uses, because code reads them with readToken(). */
+@theme static {
+	/* Remove Tailwind's own values, so that a class outside of this design does not exist. */
+	--color-*: initial;
+	--font-*: initial;
+	--text-*: initial;
+	--radius-*: initial;
+	--shadow-*: initial;
+	--inset-shadow-*: initial;
+	--drop-shadow-*: initial;
+	--text-shadow-*: initial;
+	--animate-*: initial;
+
+	/* Colours are written as hex values, because MapLibre has to understand them. */
+	--color-background: #000000; /* the page and the space around the globe */
+	--color-surface: #080c11; /* panels, tables and charts on the page */
+	--color-surface-raised: #111820; /* what lies above a panel: cards, menus, the row under the mouse */
+	--color-line: #26323d; /* quiet lines that only divide: tables, grids, edges of panels */
+	--color-line-strong: #647888; /* lines that have to be seen: edges of buttons and fields */
+	--color-text: #e4edf2; /* text and measurements */
+	--color-text-muted: #94a6b3; /* text of second rank: units, captions, notes */
+	--color-accent: #4dffb0; /* green of the aurora: links, focus, what is chosen */
+	--color-accent-second: #b794ff; /* violet of the aurora: the second thing beside the first */
+	--color-alert: #ff9b42; /* warnings and errors only, always together with words or a sign */
+
+	--font-sans:
+		'Onest', system-ui, sans-serif; /* text, tables, labels; equal digits with `tabular-nums` */
+	--font-display: 'Tektur', system-ui, sans-serif; /* headings and the name of the project */
+
+	/* Sizes of text, each with its line height. */
+	--text-sm: 0.875rem; /* captions, axes of charts */
+	--text-sm--line-height: 1.4;
+	--text-base: 1rem; /* running text and tables */
+	--text-base--line-height: 1.5;
+	--text-lg: 1.3125rem; /* headings inside a panel, introductions */
+	--text-lg--line-height: 1.35;
+	--text-xl: 1.75rem; /* headings of a section */
+	--text-xl--line-height: 1.25;
+	--text-2xl: 2.5rem; /* the heading of a page */
+	--text-2xl--line-height: 1.1;
+
+	--spacing: 0.25rem; /* the step of all distances: `p-4` is four steps */
+	--spacing-panel: 1rem; /* inside a panel or card */
+	--spacing-page: 1.5rem; /* between the content and the edge of the window */
+
+	--radius-control: 0.125rem; /* buttons, fields */
+	--radius-panel: 0.375rem; /* panels, cards */
+
+	/* Glow marks what is active or chosen. Quiet things do not glow. */
+	--shadow-glow: 0 0 0.75rem color-mix(in srgb, var(--color-accent) 40%, transparent); /* around a chosen or touched element */
+	--shadow-glow-second: 0 0 0.75rem color-mix(in srgb, var(--color-accent-second) 40%, transparent); /* the same in the second accent */
+	--shadow-glow-alert: 0 0 0.75rem color-mix(in srgb, var(--color-alert) 40%, transparent); /* around a warning or an error */
+	--text-shadow-glow: 0 0 0.75em color-mix(in srgb, var(--color-accent) 45%, transparent); /* behind single words, never behind running text */
+
+	--transition-duration-fast: 120ms; /* answer to the mouse: colour, line, glow */
+	--transition-duration-normal: 220ms; /* something opens or closes */
+	--default-transition-duration: var(
+		--transition-duration-fast
+	); /* what `transition` takes by itself */
+}
