@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, within } from '@testing-library/svelte';
 import { expect, test } from 'vitest';
 import LayoutWithSwitch from './layout.test.svelte';
 
@@ -9,5 +9,5 @@ test.each([
 ] as const)('the layout gives the language %s of the server to its pages', (lang, label) => {
 	render(LayoutWithSwitch, { lang });
 
-	expect(screen.getByRole('group', { name: label })).toBeTruthy();
+	expect(within(screen.getByRole('main')).getByRole('group', { name: label })).toBeTruthy();
 });
