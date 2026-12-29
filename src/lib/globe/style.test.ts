@@ -6,7 +6,16 @@ import {
 } from '@maplibre/maplibre-gl-style-spec';
 import { describe, expect, test } from 'vitest';
 import type { Lang } from '../i18n';
-import { globeStyle, LABEL_LAYERS, setLabelLanguage, type GlobeColours } from './style';
+import {
+	globeStyle,
+	hideOutlines,
+	LABEL_LAYERS,
+	renewTiles,
+	setLabelLanguage,
+	showOutlines,
+	type GlobeColours
+} from './style';
+import outlines from '../../../static/globe/outlines.json';
 
 const colours: GlobeColours = {
 	land: '#000001',
@@ -161,5 +170,93 @@ describe('what is drawn', () => {
 		expect(drawnAt(2)).toEqual(['country']);
 		expect(drawnAt(3)).toEqual(['country', 'city', 'town']);
 		expect(drawnAt(7)).toEqual(['city', 'town']);
+	});
+});
+
+test('loading the tiles anew keeps every layer in its place, also those of others', () => {
+	const style = styleIn('ru');
+	const own = { id: 'own', type: 'circle', source: 'own' } as const;
+	style.layers.splice(5, 0, own);
+	const before = structuredClone(style);
+	const calls: string[] = [];
+
+	renewTiles({
+		getStyle: () => structuredClone(style),
+		removeLayer: (id) => {
+			style.layers = style.layers.filter((one) => one.id !== id);
+		},
+		removeSource: (id) => {
+			// MapLibre refuses to remove a source in use.
+			expect(style.layers.filter((one) => 'source' in one && one.source === id)).toEqual([]);
+			delete style.sources[id];
+			calls.push(`remove ${id}`);
+		},
+		addSource: (id, source) => {
+			style.sources[id] = source as StyleSpecification['sources'][string];
+			calls.push(`add ${id}`);
+		},
+		addLayer: (added, beforeId) => {
+			const index = beforeId
+				? style.layers.findIndex((one) => one.id === beforeId)
+				: style.layers.length;
+			expect(index).toBeGreaterThanOrEqual(0);
+			style.layers.splice(index, 0, added as StyleSpecification['layers'][number]);
+		}
+	} as Parameters<typeof renewTiles>[0]);
+
+	expect(calls).toEqual(['remove tiles', 'add tiles']);
+	expect(style).toEqual(before);
+});
+
+describe('the outlines', () => {
+	/** A map that changes a style as MapLibre does. */
+	function mapWith(style: StyleSpecification) {
+		const at = (id: string) => {
+			const index = style.layers.findIndex((one) => one.id === id);
+			if (index < 0) throw new Error(`no layer ${id}`);
+			return index;
+		};
+		return {
+			addSource: (id: string, source: never) => void (style.sources[id] = source),
+			removeSource: (id: string) => void delete style.sources[id],
+			addLayer: (added: never, before: string) => void style.layers.splice(at(before), 0, added),
+			removeLayer: (id: string) => void style.layers.splice(at(id), 1),
+			setPaintProperty(id: string, property: string, value: unknown) {
+				Object.assign(style.layers[at(id)]?.paint ?? {}, { [property]: value });
+			}
+		} as never;
+	}
+
+	test('give a valid style with one colour for the globe, and leave no trace when they go', () => {
+		const style = styleIn('en');
+
+		showOutlines(mapWith(style), colours, 'https://site.test/outlines.json');
+
+		expect(validateStyleMin(style)).toEqual([]);
+		expect(style.layers[0]?.paint).toEqual({ 'background-color': colours.sea });
+		expect(layer('pole', style).paint).toMatchObject({ 'fill-color': colours.sea });
+		expect(style.layers.map((one) => one.id)).toContain('outlines');
+
+		hideOutlines(mapWith(style), colours);
+
+		expect(style).toEqual(styleIn('en'));
+	});
+
+	test('are only lines with at most two decimals, with a kind that the layer knows', () => {
+		expect(outlines.features.map(({ properties }) => properties)).toEqual([
+			{ kind: 'coast' },
+			{ kind: 'border' },
+			{ kind: 'disputed' }
+		]);
+		for (const { geometry } of outlines.features) {
+			expect(geometry.type).toBe('MultiLineString');
+			for (const value of geometry.coordinates.flat(2)) {
+				expect(value).toBe(Number(value.toFixed(2)));
+			}
+		}
+	});
+
+	test('are at most 100 kB when compressed', () => {
+		expect(Bun.gzipSync(JSON.stringify(outlines)).length).toBeLessThan(100_000);
 	});
 });

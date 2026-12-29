@@ -5,11 +5,20 @@
 	import { onMount } from 'svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { PUBLIC_TILES_URL } from '$app/env/public';
+	import { asset } from '$app/paths';
 	import { getLanguage } from '../i18n';
 	import { fontFaces, readToken } from '../theme';
 	import { globeTexts } from './messages';
-	import { globeStyle, setLabelLanguage } from './style';
+	import {
+		globeStyle,
+		hideOutlines,
+		setLabelLanguage,
+		showOutlines,
+		type GlobeColours
+	} from './style';
+	import { watchTiles } from './tiles';
 	import { FIRST_CENTER, firstZoom, lowestZoom } from './view';
+	import { hasWebGl2, isWebGlError } from './webgl';
 
 	interface Props {
 		/** Called once, when sources and layers can be added. Does not wait for the tiles. */
@@ -24,7 +33,9 @@
 	let container: HTMLElement;
 	/** Set as soon as the style is loaded. */
 	let map = $state.raw<GlobeMap>();
-	let failed = $state(false);
+	let failure = $state<'noWebGl' | 'failed'>();
+	/** Whether the outlines stand in for the detailed map. */
+	let tilesMissing = $state(false);
 	let canZoomIn = $state(true);
 	let canZoomOut = $state(true);
 
@@ -41,19 +52,24 @@
 	/** A ratio of 2 means four times the pixels: too many for weak graphics, and hardly to be seen. */
 	const pixelRatio = () => Math.min(devicePixelRatio, 1.5);
 
-	function createMap({ Map }: Awaited<ReturnType<typeof loadMapLibre>>): GlobeMap {
+	const readColours = (): GlobeColours => ({
+		land: readToken('color-background'),
+		sea: readToken('color-surface-raised'),
+		coast: readToken('color-line-strong'),
+		border: readToken('color-accent-second'),
+		continent: readToken('color-accent-second'),
+		country: readToken('color-text'),
+		city: readToken('color-text-muted')
+	});
+
+	function createMap(
+		{ Map }: Awaited<ReturnType<typeof loadMapLibre>>,
+		colours: GlobeColours
+	): GlobeMap {
 		const created = new Map({
 			container,
 			style: globeStyle({
-				colours: {
-					land: readToken('color-background'),
-					sea: readToken('color-surface-raised'),
-					coast: readToken('color-line-strong'),
-					border: readToken('color-accent-second'),
-					continent: readToken('color-accent-second'),
-					country: readToken('color-text'),
-					city: readToken('color-text-muted')
-				},
+				colours,
 				fonts: fontFaces,
 				lang: language.current,
 				tilesUrl: PUBLIC_TILES_URL
@@ -104,15 +120,33 @@
 	onMount(() => {
 		let gone = false;
 		let created: GlobeMap | undefined;
+		let stopWatching: (() => void) | undefined;
 
 		async function start(): Promise<void> {
+			if (!hasWebGl2()) {
+				failure = 'noWebGl';
+				return;
+			}
 			const maplibre = await loadMapLibre();
 			if (gone) return;
-			const globe = (created = createMap(maplibre));
+			const colours = readColours();
+			const globe = (created = createMap(maplibre, colours));
 			globe.on('move', () => noteZoomLimits(globe));
+			// MapLibre itself writes errors to the console only as long as nobody listens to them.
+			globe.on('error', ({ error }) => console.error(error));
 			globe.once('style.load', () => {
 				map = globe;
 				if (window.__ventusTest) window.__ventusMap = globe;
+				stopWatching = watchTiles(
+					globe,
+					PUBLIC_TILES_URL,
+					(missing) => {
+						tilesMissing = missing;
+						if (missing) showOutlines(globe, colours, asset('globe/outlines.json'));
+						else hideOutlines(globe, colours);
+					},
+					window.__ventusTest ? window.__ventusTileWaits : undefined
+				);
 				onready?.(globe);
 			});
 		}
@@ -120,10 +154,11 @@
 		start().catch((error: unknown) => {
 			if (gone) return;
 			console.error(error);
-			failed = true;
+			failure = isWebGlError(error) ? 'noWebGl' : 'failed';
 		});
 		return () => {
 			gone = true;
+			stopWatching?.();
 			created?.remove();
 			delete window.__ventusMap;
 		};
@@ -146,24 +181,35 @@
 <div class="globe absolute inset-0 overflow-hidden">
 	<div bind:this={container} class="size-full" onwheelcapture={jumpByWheel}></div>
 
-	{#if failed}
+	{#if failure}
 		<p role="alert" class="absolute inset-0 grid place-content-center p-page text-center">
-			{t.failed}
-		</p>
-	{:else if !map}
-		<p role="status" class="absolute inset-0 grid place-content-center text-text-muted">
-			{t.loading}
+			<span class="max-w-prose">{t[failure]}</span>
 		</p>
 	{/if}
 
-	<div class="pointer-events-none absolute inset-x-0.5 bottom-0.5 flex flex-col items-end gap-3">
-		{#if map}
-			<div class="pointer-events-auto mr-4 grid gap-2">
-				{@render zoomButton(t.zoomIn, 'M3 8h10M8 3v10', canZoomIn, () => map?.zoomIn())}
-				{@render zoomButton(t.zoomOut, 'M3 8h10', canZoomOut, () => map?.zoomOut())}
-			</div>
-		{/if}
-		<p class="pointer-events-auto bg-background/80 px-3 py-1 text-right text-sm text-text-muted">
+	<div class="pointer-events-none absolute inset-0.5 flex flex-col justify-end">
+		<div class="flex items-end justify-between">
+			{#if !failure}
+				<!-- Always there, because screen readers only announce what changes inside of it. -->
+				<div role="status">
+					{#if !map}
+						<p class="absolute inset-0 grid place-content-center text-text-muted">{t.loading}</p>
+					{:else if tilesMissing}
+						<!-- In the corner, or below the globe if the window is narrow. The page uses the top. -->
+						<p class="max-w-72 bg-background/80 px-3 text-sm leading-tight">{t.noTiles}</p>
+					{/if}
+				</div>
+			{/if}
+			{#if map}
+				<div class="pointer-events-auto mr-4 mb-3 grid shrink-0 gap-2">
+					{@render zoomButton(t.zoomIn, 'M3 8h10M8 3v10', canZoomIn, () => map?.zoomIn())}
+					{@render zoomButton(t.zoomOut, 'M3 8h10', canZoomOut, () => map?.zoomOut())}
+				</div>
+			{/if}
+		</div>
+		<p
+			class="pointer-events-auto self-end bg-background/80 px-3 py-1 text-right text-sm text-text-muted"
+		>
 			{t.mapFrom}
 			<a href="https://openfreemap.org" target="_blank" rel="noopener" class="text-inherit">
 				OpenFreeMap

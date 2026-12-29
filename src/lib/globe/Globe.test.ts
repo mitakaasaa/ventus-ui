@@ -4,7 +4,7 @@
 import { render, screen } from '@testing-library/svelte';
 import type { MapOptions } from 'maplibre-gl';
 import { tick } from 'svelte';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi, type MockInstance } from 'vitest';
 import { Language, languageContext, type Lang } from '../i18n';
 import { tokenNames } from '../theme';
 import Globe from './Globe.svelte';
@@ -39,6 +39,10 @@ class FakeMap {
 	fire(event: string) {
 		for (const [name, listener] of this.#listeners) if (name === event) listener();
 	}
+	off(event: string, listener: () => void) {
+		const index = this.#listeners.findIndex(([name, one]) => name === event && one === listener);
+		if (index >= 0) this.#listeners.splice(index, 1);
+	}
 	getCanvas() {
 		return this.#canvas;
 	}
@@ -50,7 +54,12 @@ class FakeMap {
 vi.mock('maplibre-gl', () => ({ Map: FakeMap, setWorkerUrl: vi.fn() }));
 vi.mock('$app/env/public', () => ({ PUBLIC_TILES_URL: 'https://tiles.test/planet' }));
 
+let webGl: MockInstance<HTMLCanvasElement['getContext']>;
+
 beforeEach(() => {
+	// jsdom has no WebGL.
+	webGl = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+	webGl.mockReturnValue({ getExtension: () => null } as never);
 	vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn() }));
 	for (const name of tokenNames) document.documentElement.style.setProperty(`--${name}`, name);
 });
@@ -84,7 +93,8 @@ test('says that it is loading until layers can be added, then hands over the map
 	await tick();
 
 	expect(onready).toHaveBeenCalledExactlyOnceWith(map);
-	expect(screen.queryByRole('status')).toBeNull();
+	// The element stays: screen readers announce only what changes inside of one that they know.
+	expect(screen.getByRole('status').textContent?.trim()).toBe('');
 });
 
 test('a change of the language reaches the names, the map and the buttons of the same map', async () => {
@@ -149,6 +159,34 @@ test.each([
 	expect((await screen.findByRole('alert')).textContent?.trim()).toBe(text);
 	expect(screen.queryByRole('status')).toBeNull();
 	expect(log).toHaveBeenCalledWith(FakeMap.failure);
+});
+
+const NO_WEBGL = {
+	en: 'This browser cannot draw the globe: it needs WebGL 2, which is missing or switched off. Update the browser, switch on hardware acceleration in its settings and reload the page.',
+	ru: 'Этот браузер не может нарисовать глобус: нужен WebGL 2, а он отсутствует или выключен. Обновите браузер, включите в его настройках аппаратное ускорение и перезагрузите страницу.'
+};
+
+test('without WebGL2 it says what is missing, in the chosen language, and creates no map', async () => {
+	webGl.mockReturnValue(null);
+	const { language } = open('ru');
+	const alert = await screen.findByRole('alert');
+	expect(alert.textContent?.trim()).toBe(NO_WEBGL.ru);
+
+	language.choose('en');
+	await tick();
+
+	expect(alert.textContent?.trim()).toBe(NO_WEBGL.en);
+	expect(webGl).toHaveBeenCalledWith('webgl2');
+	expect(FakeMap.created).toEqual([]);
+});
+
+test('says the same if only MapLibre gets no WebGL2', async () => {
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	FakeMap.failure = Object.assign(new Error('no context'), { name: 'GPUInitializationError' });
+
+	open();
+
+	expect((await screen.findByRole('alert')).textContent?.trim()).toBe(NO_WEBGL.en);
 });
 
 test('the map can be reached through the window only in browser tests', async () => {

@@ -29,7 +29,14 @@ interface GlobeStyleOptions {
 /** The layers with names, lowest first. Data is drawn below the first one, so that names stay readable. */
 export const LABEL_LAYERS = ['places', 'continents'] as const;
 
-const TILES = 'tiles';
+/** The source with the detailed map. */
+export const TILES = 'tiles';
+
+/** Higher levels only add details that are not drawn here. */
+export const TILES_MAX_ZOOM = 10;
+
+/** The source and the layer with the outlines that stand in for the detailed map. */
+const OUTLINES = 'outlines';
 
 // The tiles also name Eurasia, Afro-Eurasia, the Americas and Oceania, which would hide these.
 const CONTINENTS = [
@@ -63,6 +70,67 @@ export function setLabelLanguage(map: Pick<GlobeMap, 'setLayoutProperty'>, lang:
 	for (const layer of LABEL_LAYERS) map.setLayoutProperty(layer, 'text-field', nameIn(lang));
 }
 
+/**
+ * Draws coasts and borders from a file of our own, below all data. Without tiles nobody knows where
+ * the sea is, so the whole globe gets its colour: then it stands out from the black page, and the
+ * layer `pole` does not stand out from it.
+ */
+export function showOutlines(
+	map: Pick<GlobeMap, 'addSource' | 'addLayer' | 'setPaintProperty'>,
+	colours: GlobeColours,
+	outlinesUrl: string
+): void {
+	const kind: ExpressionSpecification = ['get', 'kind'];
+	map.setPaintProperty('land', 'background-color', colours.sea);
+	// The lines are coarse: higher levels would only cut them into more tiles.
+	map.addSource(OUTLINES, { type: 'geojson', data: outlinesUrl, maxzoom: 5 });
+	map.addLayer(
+		{
+			id: OUTLINES,
+			type: 'line',
+			source: OUTLINES,
+			paint: {
+				'line-color': ['case', ['==', kind, 'coast'], colours.coast, colours.border],
+				'line-width': ['interpolate', ['linear'], ['zoom'], 0, 0.8, 4, 1.4],
+				// A disputed border is weaker, as on the detailed map.
+				'line-opacity': ['case', ['==', kind, 'disputed'], 0.5, 1]
+			}
+		},
+		'border-glow'
+	);
+}
+
+/** Undoes `showOutlines`. */
+export function hideOutlines(
+	map: Pick<GlobeMap, 'removeSource' | 'removeLayer' | 'setPaintProperty'>,
+	colours: GlobeColours
+): void {
+	map.removeLayer(OUTLINES);
+	map.removeSource(OUTLINES);
+	map.setPaintProperty('land', 'background-color', colours.land);
+}
+
+/**
+ * Loads the detailed map anew, from its TileJSON on. This needs a new source: in the old one MapLibre
+ * keeps waiting for tiles without an answer, also after `setUrl`. Every layer stays in its place.
+ */
+export function renewTiles(
+	map: Pick<GlobeMap, 'getStyle' | 'addSource' | 'addLayer' | 'removeSource' | 'removeLayer'>
+): void {
+	const { layers, sources } = map.getStyle();
+	const source = sources[TILES];
+	if (!source) return;
+	const isOfTiles = (layer: (typeof layers)[number]) => 'source' in layer && layer.source === TILES;
+
+	for (const layer of layers) if (isOfTiles(layer)) map.removeLayer(layer.id);
+	map.removeSource(TILES);
+	map.addSource(TILES, source);
+	// From the top down, so that the next higher layer is always there already.
+	for (const [index, layer] of [...layers.entries()].toReversed()) {
+		if (isOfTiles(layer)) map.addLayer(layer, layers[index + 1]?.id);
+	}
+}
+
 /** Black land in a nearly black sea, with thin lines of light. Every layer costs drawing time. */
 export function globeStyle({
 	colours,
@@ -82,8 +150,7 @@ export function globeStyle({
 		// Without an address for `glyphs` no font comes from others.
 		'font-faces': fonts,
 		sources: {
-			// Higher levels only add details that are not drawn here.
-			[TILES]: { type: 'vector', url: tilesUrl, maxzoom: 10 },
+			[TILES]: { type: 'vector', url: tilesUrl, maxzoom: TILES_MAX_ZOOM },
 			pole: {
 				type: 'geojson',
 				data: {
