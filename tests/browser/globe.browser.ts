@@ -1,31 +1,14 @@
 import type { Page } from 'puppeteer-core';
 import { beforeAll, expect } from 'vitest';
 import { LABEL_LAYERS } from '../../src/lib/globe/style.ts';
-import { test, type PageOptions, type Site } from './site.ts';
+import { openGlobe, settle } from './globe.ts';
+import { test } from './site.ts';
 import { savedTiles, TILES_URL } from './tiles.ts';
 
 let tiles: Awaited<ReturnType<typeof savedTiles>>;
 beforeAll(async () => {
 	tiles = await savedTiles();
 });
-
-/** Waits until everything is loaded and drawn. */
-async function settle(page: Page): Promise<void> {
-	await page.waitForFunction(() => window.__ventusMap);
-	await page.evaluate(
-		() =>
-			new Promise<void>((resolve) => {
-				window.__ventusMap?.once('idle', () => resolve());
-				window.__ventusMap?.triggerRepaint();
-			})
-	);
-}
-
-async function openGlobe(site: Site, options: PageOptions = {}): Promise<Page> {
-	const page = await site.open('/globe', { answers: tiles, ...options });
-	await settle(page);
-	return page;
-}
 
 /** The places of the camera while `action` moves it: longitude, latitude and zoom. */
 async function movesDuring(page: Page, action: () => Promise<void>) {
@@ -266,7 +249,7 @@ test('the switch changes names and accessible names, and keeps the map with its 
 	).toEqual({ same: true, own: 1 });
 });
 
-test('all colours of the map are tokens', async ({ startSite }) => {
+test('all colours of the map are tokens, except those of the data', async ({ startSite }) => {
 	const page = await openGlobe(await startSite());
 
 	const { used, tokens } = await page.evaluate(() => {
@@ -275,8 +258,10 @@ test('all colours of the map are tokens', async ({ startSite }) => {
 			return typeof value === 'object' && value ? Object.values(value).flatMap(coloursIn) : [];
 		};
 		const root = getComputedStyle(document.documentElement);
+		const layers = window.__ventusMap?.getStyle().layers;
 		return {
-			used: coloursIn(window.__ventusMap?.getStyle().layers),
+			// The stations have colours of data, from src/lib/stations/temperature.ts.
+			used: coloursIn(layers?.filter(({ id }) => id !== 'stations')),
 			tokens: [
 				'background',
 				'surface-raised',

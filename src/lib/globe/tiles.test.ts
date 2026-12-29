@@ -3,13 +3,15 @@
 // tests/browser/globe-fallback.browser.ts.
 import type { Map as GlobeMap } from 'maplibre-gl';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { watchTiles } from './tiles';
+import { isWholeTile, watchTiles } from './tiles';
 
 const URL = 'https://tiles.test/planet';
 const SOURCE = { type: 'vector', url: URL };
 const LOADED = { latestFeatureIndex: {} };
 const EMPTY = {};
 const TILE_JSON = { tiles: ['https://tiles.test/{z}/{x}/{y}.pbf'], minzoom: 0 };
+/** A layer of two bytes. */
+const TILE = new Uint8Array([0x1a, 2, 0x78, 2]);
 /** The tiles in view. */
 const IN_VIEW = ['https://tiles.test/1/0/0.pbf', 'https://tiles.test/1/1/0.pbf'];
 
@@ -165,7 +167,7 @@ test('a missing map is asked for every 60 seconds, and only tiles in reach chang
 	expect(ask).toHaveBeenCalledTimes(2);
 	expect(map.addSource).not.toHaveBeenCalled();
 
-	answerTileJson(() => new Response('tile'));
+	answerTileJson(() => new Response(TILE));
 	await vi.advanceTimersByTimeAsync(60_000);
 	expect(map.addSource).toHaveBeenCalledExactlyOnceWith('tiles', SOURCE);
 });
@@ -174,6 +176,7 @@ test.each<[string, () => Response | Promise<Response>]>([
 	['fail', () => new Response('', { status: 500 })],
 	['do not exist', () => new Response('', { status: 404 })],
 	['are empty', () => new Response('')],
+	['break off', () => new Response(TILE.subarray(0, 3))],
 	['cannot be reached', () => Promise.reject(new TypeError('no network'))]
 ])('an attempt whose tiles %s leaves the map alone', async (_what, tile) => {
 	const { map } = watch();
@@ -201,7 +204,7 @@ test.each([
 test('one tile within reach is enough', async () => {
 	const { map } = watch();
 	map.fire('error', {});
-	answerTileJson((address) => new Response('tile', { status: address === IN_VIEW[1] ? 200 : 500 }));
+	answerTileJson((address) => new Response(TILE, { status: address === IN_VIEW[1] ? 200 : 500 }));
 	await vi.advanceTimersByTimeAsync(60_000);
 	expect(map.addSource).toHaveBeenCalledOnce();
 });
@@ -315,4 +318,28 @@ test('leaving during an attempt aborts it and starts no other', async () => {
 	await vi.advanceTimersByTimeAsync(200_000);
 	expect(ask).toHaveBeenCalledOnce();
 	expect(map.addSource).not.toHaveBeenCalled();
+});
+
+describe('isWholeTile', () => {
+	// The length 300 takes two bytes: 0xac 0x02.
+	const long = new Uint8Array([0x1a, 0xac, 0x02, ...new Uint8Array(300)]);
+
+	test.each([
+		['one layer', TILE],
+		['a layer with a long length', long],
+		['two layers', new Uint8Array([...long, ...TILE])]
+	])('accepts %s', (_what, bytes) => {
+		expect(isWholeTile(bytes)).toBe(true);
+	});
+
+	test.each([
+		['nothing', new Uint8Array()],
+		['a layer without its last byte', long.subarray(0, -1)],
+		['a second layer without its content', new Uint8Array([...long, 0x1a, 5])],
+		['a layer without its length', new Uint8Array([...TILE, 0x1a])],
+		['a length without its end', long.subarray(0, 2)],
+		['a page of text', new TextEncoder().encode('<!doctype html><title>Sign in</title>')]
+	])('refuses %s', (_what, bytes) => {
+		expect(isWholeTile(bytes)).toBe(false);
+	});
 });

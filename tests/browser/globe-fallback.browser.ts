@@ -2,10 +2,36 @@
 import type { Page } from 'puppeteer-core';
 import { beforeAll, expect } from 'vitest';
 import type { TileWaits } from '../../src/lib/globe/tiles.ts';
-import { test, type Answer, type PageOptions, type Site } from './site.ts';
-import { savedTiles, TILES_URL } from './tiles.ts';
+import { savedNetwork } from './fake-backend.ts';
+import { stationsDrawn } from './globe.ts';
+import { test as base, type Answer, type PageOptions, type Site } from './site.ts';
+import {
+	savedTiles,
+	startTileServer,
+	TILES_URL,
+	type TileBehaviour,
+	type TileServer
+} from './tiles.ts';
 
 type Answers = NonNullable<PageOptions['answers']>;
+
+/** Also gives real tile servers, which are stopped after the test. */
+const test = base.extend(
+	'serveTiles',
+	// Vitest reads from the pattern which fixtures are needed: here none.
+	// eslint-disable-next-line no-empty-pattern
+	async ({}, { onCleanup }) => {
+		const servers: TileServer[] = [];
+		onCleanup(async () => {
+			await Promise.all(servers.map((server) => server.stop()));
+		});
+		return async (behaviour: TileBehaviour): Promise<TileServer> => {
+			const server = await startTileServer(behaviour);
+			servers.push(server);
+			return server;
+		};
+	}
+);
 
 let tiles: Answers;
 beforeAll(async () => {
@@ -342,6 +368,101 @@ test.for<[string, () => Answer | 'refused' | Promise<never>, 'TileJSON' | 'tiles
 	}
 );
 
+test.for<TileBehaviour>(['silent', 'stalled', 'cut'])(
+	'a real server whose tiles are %s at first brings the detailed map once it works',
+	async (behaviour, { startSite, serveTiles }) => {
+		const server = await serveTiles(behaviour);
+		const site = await startSite({ tilesUrl: server.url });
+		const page = await openGlobe(site, [], { answer: 1_000, retry: 500 }, { direct: true });
+		await expectOutlines(page);
+		// An attempt has failed too: its requests leave traces in the cache like those of the map.
+		const attempts = () => server.requests.filter((path) => path === '/planet').length;
+		await expect.poll(attempts, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+
+		server.behaviour = 'answer';
+
+		await expectDetailedMap(page);
+		await expectNoTileMissing(page);
+	}
+);
+
+test('a real server that is slow brings the detailed map although each tile takes longer than the waiting time', async ({
+	startSite,
+	serveTiles
+}) => {
+	const server = await serveTiles('silent');
+	const site = await startSite({ tilesUrl: server.url });
+	const page = await openGlobe(site, [], { answer: 1_000, retry: 500 }, { direct: true });
+	await expectOutlines(page);
+
+	server.behaviour = 'slow';
+
+	await expectDetailedMap(page);
+	await expectNoTileMissing(page);
+});
+
+test('while the tiles of a real server break off, no frames are drawn, also during further attempts', async ({
+	startSite,
+	serveTiles
+}) => {
+	const server = await serveTiles('cut');
+	const site = await startSite({ tilesUrl: server.url });
+	const page = await openGlobe(site, [], { answer: 500, retry: 500 }, { direct: true });
+	await expectOutlines(page);
+	const frames = await countFrames(page);
+
+	const before = server.requests.length;
+	const attempts = () => server.requests.slice(before).filter((path) => path === '/planet').length;
+	await expect.poll(attempts, { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
+
+	expect(await frames()).toBe(0);
+	// The attempts did ask for tiles.
+	expect(server.requests.slice(before).some((path) => path.endsWith('.pbf'))).toBe(true);
+});
+
+test.for([
+	[1280, 800],
+	[360, 640]
+] as const)(
+	'at %i × %i the message, the legend and the buttons do not cover each other',
+	async ([width, height], { startSite }) => {
+		// With the stations, which bring the legend.
+		const site = await startSite({ network: await savedNetwork() });
+		const page = await openGlobe(site, [[TILES_URL, 'refused']], {}, { width, height });
+		await stationsDrawn(page);
+		for (const language of ['ru', 'en'] as const) {
+			await page.click(`header button[lang=${language}]`);
+			await waitForMessage(page, NO_TILES[language]);
+
+			const covered = await page.evaluate(() => {
+				const boxes = {
+					message: '.globe [role=status] p',
+					legend: 'section',
+					buttons: '.globe div:has(> button)',
+					credit: '.globe p:has(a)'
+				};
+				const found = Object.entries(boxes).map(([name, selector]) => {
+					const box = document.querySelector(selector)?.getBoundingClientRect();
+					if (!box?.width) throw new Error(`no ${name}`);
+					return { name, box };
+				});
+				// Boxes that touch may overlap by a rounding error.
+				return found.flatMap(({ name, box: a }, i) =>
+					found
+						.slice(i + 1)
+						.filter(
+							({ box: b }) =>
+								Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+								Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+						)
+						.map((other) => `${name} and ${other.name}`)
+				);
+			});
+			expect(covered).toEqual([]);
+		}
+	}
+);
+
 test('the message follows the switch and does not cover the globe', async ({ startSite }) => {
 	const site = await startSite();
 	for (const [width, height] of [
@@ -360,7 +481,7 @@ test('the message follows the switch and does not cover the globe', async ({ sta
 				const canvas = map?.getCanvas().getBoundingClientRect();
 				if (!text || !canvas) throw new Error('no message or no globe');
 				const x = canvas.left + canvas.width / 2 - text.right;
-				const y = canvas.top + canvas.height / 2 - text.bottom;
+				const y = text.top - (canvas.top + canvas.height / 2);
 				return {
 					distance: Math.hypot(Math.max(x, 0), Math.max(y, 0)),
 					radius: 0.45 * Math.min(canvas.width, canvas.height)

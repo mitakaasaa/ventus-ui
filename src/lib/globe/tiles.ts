@@ -60,6 +60,65 @@ function isTileJson(value: unknown): value is TileJson {
 	return Array.isArray(tiles) && tiles.length > 0 && tiles.every((t) => typeof t === 'string');
 }
 
+/** The start of a layer in a vector tile: field 3, with its length in front. */
+const LAYER_TAG = (3 << 3) | 2;
+
+/**
+ * Whether these bytes are a vector tile with all its layers. Over HTTP/1.1 Firefox also reports an
+ * answer as complete whose connection broke off in the middle.
+ */
+export function isWholeTile(bytes: Uint8Array): boolean {
+	let at = 0;
+	/** The next number of the protobuf format, or `NaN` if the bytes end before it does. */
+	function readNumber(): number {
+		let value = 0;
+		for (let factor = 1; ; factor *= 128) {
+			const byte = bytes[at++];
+			if (byte === undefined) return NaN;
+			value += (byte % 128) * factor;
+			if (byte < 128) return value;
+		}
+	}
+	while (at < bytes.length) {
+		if (readNumber() !== LAYER_TAG) return false;
+		// Not `at += readNumber()`, which would add to the place before the number.
+		const length = readNumber();
+		at += length;
+	}
+	return at > 0 && at === bytes.length;
+}
+
+/**
+ * Reads an answer to its end. Fails if no more bytes come for `answerWait`; a slow connection may
+ * take as long as it needs.
+ *
+ * Not from the cache: a saved answer says nothing about the server, and Firefox would hold the
+ * request back as long as the map waits for the same address. The new answer is saved for the map.
+ */
+async function load(address: string, answerWait: number, signal: AbortSignal): Promise<Uint8Array> {
+	const silence = new AbortController();
+	const giveUp = () => silence.abort(new Error(`${address}: no answer`));
+	let timer = setTimeout(giveUp, answerWait);
+	try {
+		const answer = await fetch(address, {
+			cache: 'reload',
+			signal: AbortSignal.any([signal, silence.signal])
+		});
+		if (!answer.ok || !answer.body) throw new Error(`${address}: status ${answer.status}`);
+		const reader = answer.body.getReader();
+		const chunks: Uint8Array<ArrayBuffer>[] = [];
+		for (;;) {
+			clearTimeout(timer);
+			timer = setTimeout(giveUp, answerWait);
+			const { done, value } = await reader.read();
+			if (done) return new Uint8Array(await new Blob(chunks).arrayBuffer());
+			chunks.push(value);
+		}
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /**
  * Whether the server has the TileJSON and at least one of the tiles in view. Asks without the map,
  * which would draw frames even if the answer is an error.
@@ -71,24 +130,14 @@ async function deliversTiles(
 	signal: AbortSignal
 ): Promise<boolean> {
 	const enough = new AbortController();
-	async function get(address: string, cache: RequestCache): Promise<Response> {
-		const answer = await fetch(address, {
-			cache,
-			signal: AbortSignal.any([signal, enough.signal, AbortSignal.timeout(answerWait)])
-		});
-		if (!answer.ok) throw new Error(`${address}: status ${answer.status}`);
-		return answer;
-	}
+	const get = (address: string) =>
+		load(address, answerWait, AbortSignal.any([signal, enough.signal]));
 	async function getTile(address: string): Promise<void> {
-		// From the cache too, as the map does. The first bytes are enough: over a slow connection
-		// whole tiles might never come in time.
-		const first = await (await get(address, 'default')).body?.getReader().read();
-		if (!first?.value?.length) throw new Error(`${address}: empty`);
+		if (!isWholeTile(await get(address))) throw new Error(`${address}: not a whole tile`);
 	}
 
 	try {
-		// A saved answer says nothing about the server. The new one is saved for the map.
-		const tileJson: unknown = await (await get(url, 'reload')).json();
+		const tileJson: unknown = JSON.parse(new TextDecoder().decode(await get(url)));
 		if (!isTileJson(tileJson)) return false;
 		const { tiles, minzoom, scheme } = tileJson;
 		const inView = map.coveringTiles({ tileSize: 512, minzoom, maxzoom: TILES_MAX_ZOOM });

@@ -40,6 +40,12 @@ export interface PageOptions {
 		address: string | RegExp,
 		answer: Outcome | (() => Outcome | Promise<Outcome>)
 	])[];
+	/**
+	 * Lets the requests of the page go to the servers on 127.0.0.1 by themselves, so that the cache
+	 * and the connections behave as for a user. `answers` then has no effect. Other hosts still
+	 * cannot be reached, and asking for them makes the test fail.
+	 */
+	readonly direct?: boolean;
 	/** Errors in the console that do not make the test fail. */
 	readonly expectedErrors?: readonly RegExp[];
 }
@@ -56,6 +62,8 @@ export interface SiteOptions {
 	readonly network?: Network;
 	/** How the backend behaves from the first request on. Later: `site.backend.behaviour = ...`. */
 	readonly behaviour?: Behaviour;
+	/** The address of the TileJSON, if it is not that of OpenFreeMap. */
+	readonly tilesUrl?: string;
 }
 
 /** Firefox asks these itself, not the page. They do not get out either. */
@@ -127,12 +135,18 @@ class Browsers {
 
 async function serveSite(
 	backendUrl: string,
+	tilesUrl: string | undefined,
 	onStop: (stop: () => Promise<unknown>) => void
 ): Promise<string> {
 	const { promise: port, resolve } = Promise.withResolvers<number>();
 	const script = fileURLToPath(new URL('site-process.ts', import.meta.url));
 	const child = Bun.spawn([process.execPath, script, inject('siteDirectory')], {
-		env: shellEnvironment({ HOST: '127.0.0.1', PORT: '0', VENTUS_METEO_URL: backendUrl }),
+		env: shellEnvironment({
+			HOST: '127.0.0.1',
+			PORT: '0',
+			VENTUS_METEO_URL: backendUrl,
+			...(tilesUrl && { PUBLIC_TILES_URL: tilesUrl })
+		}),
 		stdio: ['ignore', 'ignore', 'inherit'],
 		ipc: (message: number) => resolve(message)
 	});
@@ -162,6 +176,7 @@ async function openPage(
 		width = 1280,
 		height = 800,
 		answers = [],
+		direct = false,
 		expectedErrors = []
 	} = options;
 	const context = await browser.createBrowserContext();
@@ -197,16 +212,18 @@ async function openPage(
 		}
 	}
 
-	page.on('request', (request) => {
-		// A page that closes in the meantime takes its requests with it.
-		decide(request).catch(() => {});
-	});
+	if (!direct) {
+		page.on('request', (request) => {
+			// A page that closes in the meantime takes its requests with it.
+			decide(request).catch(() => {});
+		});
+		await page.setRequestInterception(true);
+	}
 	page.on('console', (message) => {
 		if (message.type() === 'error') noteError(message.text());
 	});
 	page.on('pageerror', (error) => noteError(String(error)));
 
-	await page.setRequestInterception(true);
 	await page.evaluateOnNewDocument(() => {
 		Object.assign(window, { __ventusTest: true });
 	});
@@ -242,7 +259,7 @@ export const test = base
 			const network = options.network ?? (await savedNetwork());
 			const backend = startFakeBackend(network, options.behaviour);
 			onStop(() => backend.stop());
-			const url = await serveSite(backend.url, onStop);
+			const url = await serveSite(backend.url, options.tilesUrl, onStop);
 			return {
 				url,
 				backend,

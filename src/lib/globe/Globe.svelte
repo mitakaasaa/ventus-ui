@@ -185,28 +185,31 @@
 		<p role="alert" class="absolute inset-0 grid place-content-center p-page text-center">
 			<span class="max-w-prose">{t[failure]}</span>
 		</p>
-	{:else}
-		<!-- Always there, because screen readers only announce what changes inside of it. -->
-		<div role="status" class="pointer-events-none">
-			{#if !map}
-				<p class="absolute inset-0 grid place-content-center text-text-muted">{t.loading}</p>
-			{:else if tilesMissing}
-				<!-- In the corner, or above the globe if the window is narrow. -->
-				<p class="absolute top-3 left-3 max-w-72 bg-background/80 px-3 py-2 text-sm">
-					{t.noTiles}
-				</p>
-			{/if}
-		</div>
 	{/if}
 
-	<div class="pointer-events-none absolute inset-x-0.5 bottom-0.5 flex flex-col items-end gap-3">
-		{#if map}
-			<div class="pointer-events-auto mr-4 grid gap-2">
-				{@render zoomButton(t.zoomIn, 'M3 8h10M8 3v10', canZoomIn, () => map?.zoomIn())}
-				{@render zoomButton(t.zoomOut, 'M3 8h10', canZoomOut, () => map?.zoomOut())}
-			</div>
-		{/if}
-		<p class="pointer-events-auto bg-background/80 px-3 py-1 text-right text-sm text-text-muted">
+	<div class="pointer-events-none absolute inset-0.5 flex flex-col justify-end">
+		<div class="flex items-end justify-between">
+			{#if !failure}
+				<!-- Always there, because screen readers only announce what changes inside of it. -->
+				<div role="status">
+					{#if !map}
+						<p class="absolute inset-0 grid place-content-center text-text-muted">{t.loading}</p>
+					{:else if tilesMissing}
+						<!-- In the corner, or below the globe if the window is narrow. The page uses the top. -->
+						<p class="max-w-72 bg-background/80 px-3 text-sm leading-tight">{t.noTiles}</p>
+					{/if}
+				</div>
+			{/if}
+			{#if map}
+				<div class="pointer-events-auto mr-4 mb-3 grid shrink-0 gap-2">
+					{@render zoomButton(t.zoomIn, 'M3 8h10M8 3v10', canZoomIn, () => map?.zoomIn())}
+					{@render zoomButton(t.zoomOut, 'M3 8h10', canZoomOut, () => map?.zoomOut())}
+				</div>
+			{/if}
+		</div>
+		<p
+			class="pointer-events-auto self-end bg-background/80 px-3 py-1 text-right text-sm text-text-muted"
+		>
 			{t.mapFrom}
 			<a href="https://openfreemap.org" target="_blank" rel="noopener" class="text-inherit">
 				OpenFreeMap
