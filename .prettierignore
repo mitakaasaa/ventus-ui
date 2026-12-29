@@ -1,0 +1,7 @@
+build/
+.svelte-kit/
+bun.lock
+.scrum/
+.claude/
+CLAUDE.md
+tests/fixtures/
