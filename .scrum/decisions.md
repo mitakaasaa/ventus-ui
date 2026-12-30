@@ -43,3 +43,10 @@ Decided: Vitest for unit, component and browser tests, started with Bun. By the 
 Because: Svelte components have to go through Vite before a test can use them, and Vitest shares the configuration of the site. It was tried with Bun 1.5.0 without Node.js. It is a development tool only: users do not load it.
 Not taken: bun test - needs a compile step of our own for Svelte components.
 Reconsider: if bun test supports Svelte components without extra code.
+
+## D7: The grabbed globe follows the hand with a delay, like a heavy flywheel
+2026-12-30
+Decided: the variant `heavy` of #35 stays, with its speeds and times unchanged, and `direct` is removed. By the user on 2026-12-30, after trying both on the reference computer.
+Because: speed and behaviour of the globe feel exactly right to the user, including the stop at the poles, about which they were asked and had no complaint.
+Not taken: `direct`, which follows the hand exactly and has weight only after letting go. A growing resistance towards the poles.
+Reconsider: if people find it hard to aim at a station with a globe that follows late.
