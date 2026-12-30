@@ -23,6 +23,7 @@ class FakeMap {
 	readonly setStyle = vi.fn();
 	readonly remove = vi.fn();
 	readonly setPixelRatio = vi.fn();
+	readonly style = {};
 
 	constructor(readonly options: MapOptions) {
 		if (FakeMap.failure) throw FakeMap.failure;

@@ -29,7 +29,7 @@
 	const withUnit = (value: number) => formatMeasurement(language.current, 'temperature', value);
 </script>
 
-<section aria-labelledby={id} class="w-76 max-w-full text-sm">
+<section aria-labelledby={id} class="text-sm">
 	<div class="flex flex-wrap justify-between gap-x-4">
 		<h2 {id} class="font-sans text-sm">
 			{metricNames[language.current].temperature}, °C

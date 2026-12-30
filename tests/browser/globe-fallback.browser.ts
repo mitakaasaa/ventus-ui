@@ -424,9 +424,9 @@ test.for([
 	[1280, 800],
 	[360, 640]
 ] as const)(
-	'at %i × %i the message, the legend and the buttons do not cover each other',
+	'at %i × %i the message, the panel and the buttons do not cover each other',
 	async ([width, height], { startSite }) => {
-		// With the stations, which bring the legend.
+		// With the stations, which bring the scale into the panel.
 		const site = await startSite({ network: await savedNetwork() });
 		const page = await openGlobe(site, [[TILES_URL, 'refused']], {}, { width, height });
 		await stationsDrawn(page);

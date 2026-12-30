@@ -63,7 +63,7 @@ export function overlaps(page: Page, selectors: Readonly<Record<string, string>>
 /** The parts that lie on the globe while the detailed map is missing. */
 export const PARTS = {
 	message: '.globe [role=status] p',
-	legend: 'section:has([role=img])',
+	panel: '.panel',
 	buttons: '.globe div:has(> button[aria-label])',
 	credit: '.globe p:has(a)'
 };
@@ -100,4 +100,45 @@ export function jump(page: Page, center: Place, zoom?: number): Promise<void> {
 			...(zoom !== undefined && { zoom })
 		})
 		.then(() => settle(page));
+}
+
+/** In pixels from the left and the top of the window. */
+export type Spot = readonly [x: number, y: number];
+
+/** Where a place on the globe is in the window. */
+export function spotOf(page: Page, place: Place): Promise<Spot> {
+	return page.evaluate(
+		(place) => {
+			const map = window.__ventusMap;
+			if (!map) throw new Error('no map');
+			const { left, top } = map.getContainer().getBoundingClientRect();
+			const { x, y } = map.project(place);
+			return [left + x, top + y] as const;
+		},
+		[...place] as [number, number]
+	);
+}
+
+/** The stations in the panel, after what has just been done had its effect. */
+export function shown(page: Page): Promise<string[]> {
+	return page.evaluate(async () => {
+		for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+		return [...document.querySelectorAll('.panel h3')].map((name) => name.textContent);
+	});
+}
+
+/** The same once a mouse that stands still now has rested long enough to choose a station. */
+export async function shownAfterRest(page: Page): Promise<string[]> {
+	await page.evaluate(async () => {
+		await new Promise(requestAnimationFrame);
+		await new Promise((resolve) => setTimeout(resolve, 110));
+	});
+	return shown(page);
+}
+
+/** Rests the mouse on a place of the globe, `by` pixels beside it. */
+export async function restAt(page: Page, place: Place, by: Spot = [0, 0]): Promise<string[]> {
+	const [x, y] = await spotOf(page, place);
+	await page.mouse.move(x + by[0], y + by[1]);
+	return shownAfterRest(page);
 }

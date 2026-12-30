@@ -46,15 +46,14 @@
 	});
 </script>
 
-<div
-	class="w-84 max-w-full rounded-panel border border-line bg-surface-raised p-panel text-sm wrap-anywhere"
->
+<div class="wrap-anywhere">
 	<ul class="grid gap-4">
-		{#each stations as station (station.station)}
+		{#each stations as station, index (station.station)}
 			{const sign = $derived(SIGNS[station.status])}
 			{const measurements = $derived(measurementsOf(station))}
 			<li class="grid gap-2 not-first:border-t not-first:border-line not-first:pt-4">
-				<div>
+				<!-- Beside the first name is the button that closes the card. -->
+				<div class={index === 0 ? 'pr-10' : undefined}>
 					<h3>{station.name}</h3>
 					<p class="text-text-muted select-all">{station.station}</p>
 				</div>
