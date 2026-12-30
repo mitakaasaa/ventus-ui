@@ -51,6 +51,11 @@ export interface Gesture {
 	readonly moving: number;
 	/** How long it rests before it lets go, in milliseconds. */
 	readonly resting?: number;
+	/**
+	 * Whether the page hears of letting go only after the whole movement was drawn. Then the place where
+	 * the globe is let go is always the same. Otherwise the last part may still be to be drawn.
+	 */
+	readonly allDrawn?: boolean;
 	/** How it lets go of the globe. `never` keeps it in the hand. */
 	readonly ending?: 'let go' | 'unnoticed' | 'never';
 }
@@ -58,12 +63,13 @@ export interface Gesture {
 /**
  * Presses, moves evenly with one event for each frame, rests and lets go. The events are made in the
  * page and say at what time the hand was where, as those of a real hand do: how long the ones of the
- * driver take on their way is not known. Returns when the page heard that the hand let go, and where
- * it was.
+ * driver take on their way is not known. Returns when the page heard that the hand let go, where it
+ * was, and how many frames were recorded by then. Only this number says which frame came first after
+ * it: a frame bears the time at which the browser began with it, which can be before.
  */
 export function gesture(page: Page, pointer: Pointer, gesture: Gesture) {
 	return page.evaluate(
-		async (pointer, { from, speed, moving, resting = 0, ending = 'let go' }) => {
+		async (pointer, { from, speed, moving, resting = 0, allDrawn, ending = 'let go' }) => {
 			const canvas = window.__ventusMap?.getCanvas();
 			if (!canvas) throw new Error('no map');
 			const sendAt = (timeStamp: number, event: Event) => {
@@ -104,12 +110,15 @@ export function gesture(page: Page, pointer: Pointer, gesture: Gesture) {
 				ms = Math.min(performance.now() - start, moving);
 				send(start + ms, 'move', place(ms));
 			}
+			if (allDrawn) await frame();
 			const [to, at] = [place(ms), start + ms + Math.max(resting, 4)];
 			await wait(at - performance.now());
+			const { frames = [] } = (Reflect.get(window, 'recording') ?? {}) as { frames?: object[] };
+			const drawn = frames.length;
 			if (ending === 'let go') send(at, 'up', to, 0);
 			// As after letting go outside the window: the next that the page hears has no button pressed.
 			if (ending === 'unnoticed') send(at, 'move', [to[0] + 5, to[1]], 0);
-			return { at: performance.now(), to };
+			return { at: performance.now(), to, drawn };
 		},
 		pointer,
 		gesture

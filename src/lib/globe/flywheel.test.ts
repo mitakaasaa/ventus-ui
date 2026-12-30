@@ -11,11 +11,13 @@ import {
 	startFlywheel,
 	stillBehind,
 	type Glide,
-	type Place
+	type Place,
+	type Push
 } from './flywheel';
-import { globeRadius, LAST_LATITUDE } from './view';
+import { FIRST_CENTER, firstZoom, globeRadius } from './view';
 
-const RADIUS = 350;
+/** The globe of the first view in a window of 1280 x 800, where the middle of the map can reach the poles. */
+const SIZE = { radius: globeRadius(firstZoom(1280, 800), FIRST_CENTER[1]), furthest: 90 };
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
 
 /** The speed of the middle of the map and that of the globe around its axis, time after time. */
@@ -27,11 +29,17 @@ function speeds({ at, duration }: Glide) {
 		const [from, to] = [at(ms - step), at(ms)];
 		const east = Math.abs(to.lng - from.lng);
 		const middle = Math.hypot(east * Math.cos(radians(to.lat)), to.lat - from.lat);
-		const toPixels = (radians(1) * RADIUS * 1000) / step;
+		const toPixels = (radians(1) * SIZE.radius * 1000) / step;
 		all.push({ middle: middle * toPixels, axis: east * toPixels });
 	}
 	return all;
 }
+
+/** A push with this speed, `angle` degrees to the left of the east. */
+const pushTo = (angle: number, speed: number): Push => ({
+	east: speed * Math.cos(radians(angle)),
+	north: speed * Math.sin(radians(angle))
+});
 
 describe('friction', () => {
 	test('lets a speed fall without a step, a high one more, and to nothing in the end', () => {
@@ -61,7 +69,7 @@ describe('friction', () => {
 
 describe('a glide', () => {
 	const east = (speed: number, lat = 0) =>
-		glide({ lng: 0, lat }, { east: speed, north: 0 }, RADIUS, glideFriction);
+		glide({ lng: 0, lat }, { east: speed, north: 0 }, SIZE, glideFriction);
 
 	test('is longer after a stronger push: 3 seconds or more after a strong one, 8 at most', () => {
 		const durations = [30, 100, 300, 1_500, 5_000, 1e6].map((speed) => east(speed).duration);
@@ -74,7 +82,7 @@ describe('a glide', () => {
 	});
 
 	test('begins with the speed of the push and goes in its direction', () => {
-		const path = glide({ lng: 0, lat: 0 }, { east: -300, north: 400 }, RADIUS, glideFriction);
+		const path = glide({ lng: 0, lat: 0 }, { east: -300, north: 400 }, SIZE, glideFriction);
 		expect(path.at(0)).toEqual({ lng: 0, lat: 0 });
 		const { east, north } = path.pushAt(0);
 		expect(Math.abs(east + 300)).toBeLessThan(3);
@@ -97,11 +105,7 @@ describe('a glide', () => {
 		(lat) => {
 			for (const speed of [100, 1_500, 20_000]) {
 				for (let angle = 0; angle < 360; angle += 15) {
-					const push = {
-						east: speed * Math.cos(radians(angle)),
-						north: speed * Math.sin(radians(angle))
-					};
-					const path = glide({ lng: 175, lat }, push, RADIUS, glideFriction);
+					const path = glide({ lng: 175, lat }, pushTo(angle, speed), SIZE, glideFriction);
 					expect(path.duration).toBeLessThanOrEqual(8_000);
 
 					const all = speeds(path);
@@ -111,8 +115,7 @@ describe('a glide', () => {
 						expect(axis).toBeLessThanOrEqual(before.axis * 1.001 + 0.01);
 					}
 					const end = path.at(path.duration);
-					const last = Math.abs(lat) > LAST_LATITUDE ? 90 : LAST_LATITUDE;
-					expect(Math.abs(end.lat)).toBeLessThanOrEqual(last + 1e-6);
+					expect(Math.abs(end.lat)).toBeLessThanOrEqual(90 + 1e-6);
 				}
 			}
 		}
@@ -121,12 +124,57 @@ describe('a glide', () => {
 	test('towards a near pole it does not turn on around the pole', () => {
 		const start = { lng: 0, lat: 48 };
 		const end = (east: number, north: number) => {
-			const path = glide(start, { east, north }, RADIUS, glideFriction);
+			const path = glide(start, { east, north }, SIZE, glideFriction);
 			return path.at(path.duration);
 		};
 		expect(end(0, 1_500).lng).toBe(0);
 		expect(Math.abs(end(100, 1_500).lng)).toBeLessThan(20);
 		expect(Math.abs(end(1_060, 1_060).lng)).toBeLessThan(120);
+	});
+
+	/** Which part of the speed is gone from each frame to the next, as long as it is fast enough to be seen. */
+	function losses(path: Glide, speed: number): number[] {
+		const frame = 1_000 / 60;
+		const all = [{ after: 0, speed }];
+		for (let after = frame; after < path.duration + frame; after += frame) {
+			const [from, to] = [path.at(after - frame), path.at(after)];
+			const east = (to.lng - from.lng) * Math.cos(radians(from.lat));
+			const way = radians(Math.hypot(east, to.lat - from.lat)) * SIZE.radius;
+			all.push({ after, speed: (way * 1_000) / frame });
+		}
+		return all.slice(1).flatMap(({ speed }, i) => {
+			const before = all[i]?.speed ?? 0;
+			return before < 40 ? [] : [1 - speed / before];
+		});
+	}
+
+	// A drag of 1,500 pixels per second that begins at 48 degrees is let go up here after 150 to 260 ms.
+	// From 84.6 degrees less than two frames of that speed are left to the pole: there every way to
+	// brake loses more than a third in a frame.
+	test.for([
+		[48, 0.1],
+		[75, 0.2],
+		[80, 0.3],
+		[82.3, 0.35],
+		[84.6, 0.5],
+		[85.1, 0.5]
+	] as const)(
+		'let go at %f degrees it stops softly before a pole: no frame takes %f of the speed',
+		([lat, most]) => {
+			for (const angle of [90, 45, 135, -90, -45]) {
+				const start = { lng: 5, lat: Math.sign(angle) * lat };
+				const path = glide(start, pushTo(angle, 1_500), SIZE, glideFriction);
+				expect(Math.max(...losses(path, 1_500)), `${angle}`).toBeLessThan(most);
+			}
+		}
+	);
+
+	test('stops softly before the last latitude also where that is before the pole', () => {
+		const size = { ...SIZE, furthest: 85.05 };
+		const path = glide({ lng: 5, lat: 75 }, pushTo(90, 1_500), size, glideFriction);
+		expect(path.at(path.duration).lat).toBeLessThanOrEqual(85.05);
+		expect(path.at(path.duration).lat).toBeGreaterThan(84.9);
+		expect(Math.max(...losses(path, 1_500))).toBeLessThan(0.3);
 	});
 });
 
@@ -171,7 +219,7 @@ class FakeMap {
 	center = { lng: 0, lat: 0 };
 	readonly dragPan = { disable: vi.fn() };
 	readonly scrollZoom = { isActive: () => false };
-	readonly container = { clientHeight: 800, classList: { add: vi.fn() } };
+	readonly container = { clientWidth: 1280, clientHeight: 800, classList: { add: vi.fn() } };
 	readonly listeners = new Set<string>();
 	flywheel:
 		(Handler & { renderFrame(event: { timeStamp: number }): HandlerResult | void }) | undefined;
@@ -249,8 +297,8 @@ describe('a globe in the hand', () => {
 		};
 		const press = (x = 500, more = {}) =>
 			map.take(handler.mousedown?.(event(more), new Point(x, 400)));
-		const move = (x: number, more = {}) =>
-			map.take(handler.mousemoveWindow?.(event(more), new Point(x, 400)));
+		const move = (x: number, more = {}, y = 400) =>
+			map.take(handler.mousemoveWindow?.(event(more), new Point(x, y)));
 		const release = (more = {}) =>
 			map.take(handler.mouseupWindow?.(event({ buttons: 0, ...more }), new Point(0, 0)));
 		/** Presses and moves 160 pixels to the right in 160 ms. */
@@ -313,6 +361,33 @@ describe('a globe in the hand', () => {
 		expect(frames(1_000)).toBe(0);
 	});
 
+	test.for([
+		['mouse', false],
+		['mouse', true],
+		['finger', false],
+		['finger', true]
+	] as const)(
+		'a strong push turns it for 3 to 8 seconds, also the hardest: by %s, heavy: %s',
+		([pointer, heavy]) => {
+			for (const pixels of [24, 200]) {
+				const { flywheel, frames, press, move, release, touch } = start({ heavy });
+				const at = (i: number) => 500 + pixels * i;
+				if (pointer === 'mouse') press(at(0));
+				else touch('touchstart', [at(0)]);
+				// 24 pixels in 16 ms are 1,500 in a second.
+				for (let i = 1; i <= 16; i++) {
+					if (pointer === 'mouse') move(at(i));
+					else touch('touchmove', [at(i)]);
+					frames(16);
+				}
+				if (pointer === 'mouse') release();
+				else touch('touchend', []);
+				expect(flywheel.restsIn, `${pixels}`).toBeGreaterThanOrEqual(3_000);
+				expect(flywheel.restsIn, `${pixels}`).toBeLessThanOrEqual(8_000);
+			}
+		}
+	);
+
 	test('after a rest of 100 ms it is not pushed', () => {
 		const { flywheel, handler, frames, pull, release, turned } = start();
 		pull();
@@ -360,6 +435,25 @@ describe('a globe in the hand', () => {
 			expect(flywheel.held).toBe(false);
 			expect(handler.isActive()).toBe(false);
 		}
+	});
+
+	test('is let go no faster than it was when the hand pulls it past a pole', () => {
+		const { map, frames, press, move, release } = start();
+		const north = () => map.project({ lng: 0, lat: 0 }).y - 400;
+		map.center = { lng: 0, lat: 70 };
+		press();
+		for (let i = 1; i <= 10; i++) {
+			move(500, {}, 400 + 8 * i);
+			frames(16);
+		}
+		// What MapLibre answers when the next pull would pass the pole: the pole is in the middle at once.
+		map.calculateAnchoredCameraOptions = () => ({ center: { lng: 0, lat: 90 } });
+		const before = north();
+		release();
+		frames(16);
+		// 8 pixels in each frame so far. The pole is 34 pixels away.
+		expect(north() - before).toBeGreaterThan(4);
+		expect(north() - before).toBeLessThanOrEqual(8);
 	});
 
 	test('a press that trembles is no turn', () => {

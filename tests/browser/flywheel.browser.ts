@@ -2,7 +2,8 @@
 // is tested in src/lib/globe/flywheel.test.ts.
 import type { Page } from 'puppeteer-core';
 import { describe, expect } from 'vitest';
-import { jump, openGlobe, stationsDrawn, type Place } from './globe.ts';
+import { furthestLatitude, globeRadius } from '../../src/lib/globe/view.ts';
+import { jump, MIDDLE, openGlobe, stationsDrawn, type Place } from './globe.ts';
 import {
 	atRest,
 	gesture,
@@ -50,16 +51,22 @@ async function during<Result>(page: Page, action: () => Promise<Result>) {
 	return { ...recording, result, steps: steps(recording.frames) };
 }
 
-/** What a gesture did: before the hand let go, and after it. */
-async function push(page: Page, pointer: Pointer, hand: Gesture) {
-	const all = await during(page, () => gesture(page, pointer, hand));
-	const { at } = all.result;
-	const after = all.steps.filter((step) => step.at > at);
+/** What a gesture did, and what came `then`: before the hand let go, and after it. */
+async function push(page: Page, pointer: Pointer, hand: Gesture, then?: () => Promise<void>) {
+	const all = await during(page, async () => {
+		const result = await gesture(page, pointer, hand);
+		await then?.();
+		return result;
+	});
+	const { at, drawn } = all.result;
+	/** The step from the last frame in the hand to the first one after it. */
+	const first = Math.max(0, drawn - 1);
+	const after = all.steps.slice(first);
 	const moving = after.filter(({ speed }) => speed > 0.5);
 	const last = moving.at(-1);
 	return {
 		...all,
-		before: all.steps.filter((step) => step.at <= at),
+		before: all.steps.slice(0, first),
 		after,
 		/** The frames in which the globe still turned. */
 		moving,
@@ -75,6 +82,21 @@ function expectNoFaster(all: readonly Step[]): void {
 	for (const [i, { speed }] of all.entries()) {
 		const before = all[i - 1];
 		if (before) expect(speed, `frame ${i}`).toBeLessThanOrEqual(before.speed * 1.03 + 1);
+	}
+}
+
+/**
+ * No frame takes more than this part of the speed, also not the first one after letting go. Counted for
+ * frames of a 60th of a second: a longer one may take more.
+ */
+function expectSoftStop({ before, after }: Awaited<ReturnType<typeof push>>, most: number): void {
+	const held = { ms: 1000 / 60, speed: mean(before.slice(-4)) };
+	for (const [i, { ms, speed }] of after.entries()) {
+		const last = after[i - 1] ?? held;
+		// Slower than this, nobody sees a step.
+		if (last.speed < 60) continue;
+		const left = (speed / last.speed) ** (1000 / 60 / ((ms + last.ms) / 2));
+		expect(1 - left, `frame ${i}, ${last.speed} to ${speed}`).toBeLessThan(most);
 	}
 }
 
@@ -102,8 +124,43 @@ function expectSamePlace(one: Place, other: Place): void {
 	expect(Math.abs(one[1] - other[1])).toBeLessThan(2);
 }
 
+/** The display of ?debug, where the last line says how long the globe has moved. */
+const DISPLAY = '.globe section:has(table)';
+
+test.for(GRABS)(
+	'a strong push glides for 3 to 8 seconds, a weak one shorter, and then nothing is drawn (%s)',
+	slow,
+	async (grab, { startSite }) => {
+		const page = await open(await startSite(), grab);
+		await jump(page, START);
+		await page.click(`${DISPLAY} button`);
+		const strong = await push(page, 'mouse', STRONG);
+		expectOneMovement(strong);
+		expectNoFaster(strong.after);
+		expect(strong.glided).toBeGreaterThanOrEqual(3_000);
+		expect(strong.rested).toBeLessThanOrEqual(8_000);
+		// ?debug says: the last movement took as long as all together.
+		const seconds = await page.$$eval(`${DISPLAY} tbody tr:last-child td`, (cells) =>
+			cells.map((cell) => Number(cell.textContent))
+		);
+		expect(seconds[0]).toBeGreaterThan(3);
+		expect(seconds[1]).toBe(seconds[0]);
+
+		await jump(page, START);
+		const weak = await push(page, 'mouse', { ...STRONG, speed: [250, 0] });
+		expectOneMovement(weak);
+		expectNoFaster(weak.after);
+		expect(weak.glided).toBeGreaterThan(500);
+		expect(weak.glided).toBeLessThan(strong.glided - 1_000);
+
+		const read = await record(page);
+		await wait(10_000);
+		expect((await read()).frames).toEqual([]);
+	}
+);
+
 test.for(HANDS)(
-	'after a push the globe glides on, after a rest it does not, and a press stops it (%s, %s)',
+	'after a push the globe glides on until a press, and after a rest it does not (%s, %s)',
 	slow,
 	async ([grab, pointer], { startSite }) => {
 		const page = await open(await startSite(), grab, pointer);
@@ -114,30 +171,28 @@ test.for(HANDS)(
 			(element) => getComputedStyle(element).touchAction
 		);
 		expect(touchAction).toBe('none');
-		const display = '.globe section:has(table)';
-		await page.click(`${display} button`);
 
-		const strong = await push(page, pointer, STRONG);
+		const from = [600, 430] as const;
+		const press: Gesture = { from, speed: [0, 0], moving: 0 };
+		let pressedAt = 0;
+		const strong = await push(page, pointer, STRONG, async () => {
+			await wait(400);
+			pressedAt = (await gesture(page, pointer, press)).at;
+		});
 		expectOneMovement(strong);
 		expectNoFaster(strong.after);
 		// To the right: the globe shows what is further west.
 		for (const { east } of strong.after) expect(east).toBeLessThanOrEqual(0.01);
 		for (const { bearing } of strong.frames) expect(bearing).toBe(0);
-		expect(strong.glided).toBeGreaterThanOrEqual(3_000);
-		expect(strong.rested).toBeLessThanOrEqual(8_000);
 		// With a delay the globe is still getting faster when it is let go. Without one, a frame shows
 		// more or less of the hand, depending on when its event came. With few frames that is much.
 		const held = mean(strong.before.slice(grab === 'heavy' ? -2 : -8));
 		const first = mean(strong.after.slice(0, 2));
 		expect(first / held).toBeGreaterThan(0.7);
 		expect(first / held).toBeLessThan(1.3);
-
-		// ?debug says: the last movement took as long as all together.
-		const seconds = await page.$$eval(`${display} tbody tr:last-child td`, (cells) =>
-			cells.map((cell) => Number(cell.textContent))
-		);
-		expect(seconds[0]).toBeGreaterThan(3);
-		expect(seconds[1]).toBe(seconds[0]);
+		expect(strong.glided).toBeGreaterThan(300);
+		const still = strong.steps.filter((step) => step.at - step.ms > pressedAt);
+		for (const { speed } of still) expect(speed).toBeLessThan(0.5);
 
 		// Also when the globe is still far behind the hand.
 		for (const hand of [STRONG, { ...STRONG, speed: [6_000, 0], moving: 60 } as const]) {
@@ -151,17 +206,6 @@ test.for(HANDS)(
 		}
 
 		await jump(page, START);
-		const from = [600, 430] as const;
-		const press: Gesture = { from, speed: [0, 0], moving: 0 };
-		const pressed = await during(page, async () => {
-			await gesture(page, pointer, STRONG);
-			await wait(400);
-			return gesture(page, pointer, press);
-		});
-		expectOneMovement(pressed);
-		const still = pressed.steps.filter((step) => step.at - step.ms > pressed.result.at);
-		for (const { speed } of still) expect(speed).toBeLessThan(0.5);
-
 		await gesture(page, pointer, STRONG);
 		await wait(400);
 		await gesture(page, pointer, { ...press, ending: 'never' });
@@ -173,29 +217,6 @@ test.for(HANDS)(
 		expectSamePlace(await placeAt(page, result.to), grabbed);
 		// Nothing but the hand moves it.
 		for (const { speed } of steps) expect(speed).toBeLessThan(1_000);
-	}
-);
-
-test.for(GRABS)(
-	'a weak push glides shorter, the hardest at most 8 seconds, and then nothing is drawn (%s)',
-	slow,
-	async (grab, { startSite }) => {
-		const page = await open(await startSite(), grab);
-		await jump(page, START);
-		const weak = await push(page, 'mouse', { ...STRONG, speed: [250, 0] });
-		await jump(page, START);
-		const hardest = await push(page, 'mouse', { ...STRONG, speed: [12_000, 0], moving: 60 });
-		for (const one of [weak, hardest]) {
-			expectOneMovement(one);
-			expect(one.glided).toBeGreaterThan(500);
-			expect(one.rested).toBeLessThanOrEqual(8_000);
-		}
-		expectNoFaster(weak.after);
-		expect(weak.glided).toBeLessThan(hardest.glided - 1_000);
-
-		const read = await record(page);
-		await wait(10_000);
-		expect((await read()).frames).toEqual([]);
 	}
 );
 
@@ -305,19 +326,24 @@ test.for(GRABS)(
 	slow,
 	async (grab, { startSite }) => {
 		const page = await open(await startSite(), grab);
-		const north = { from: [640, 280], speed: [0, 1_600], moving: 150 } as const;
-		const south = { from: [640, 580], speed: [0, -1_600], moving: 150 } as const;
-		const slant = { from: [740, 280], speed: [-1_100, 1_100], moving: 150 } as const;
-		for (const [hand, lng, lat] of [
-			[north, 5, 40],
-			[south, 180, -40],
-			[slant, 5, 40]
+		const zoom = await page.evaluate(() => window.__ventusMap?.getZoom());
+		// A globe that follows directly is let go shortly before the pole, one with a delay further away.
+		const known = { allDrawn: grab === 'direct' };
+		const north = { from: [640, 200], speed: [0, 1_500], moving: 165, ...known } as const;
+		const south = { from: [640, 650], speed: [0, -1_500], moving: 165, ...known } as const;
+		const slant = { from: [820, 200], speed: [-1_060, 1_060], moving: 180, ...known } as const;
+		for (const [hand, lng, lat, most] of [
+			[north, ...MIDDLE, 0.5],
+			[south, 180, -48, 0.5],
+			[slant, ...MIDDLE, 0.35]
 		] as const) {
-			await jump(page, [lng, lat]);
+			// Without a zoom MapLibre makes the globe larger when it jumps away from a pole.
+			await jump(page, [lng, lat], zoom);
 			const all = await push(page, 'mouse', hand);
 
 			expectOneMovement(all);
 			expectNoFaster(all.after);
+			expectSoftStop(all, most);
 			expect(all.rested).toBeLessThanOrEqual(8_000);
 			for (const { bearing } of all.frames) expect(bearing).toBe(0);
 			const lats = all.frames.map((frame) => frame.lat * Math.sign(lat));
@@ -325,8 +351,10 @@ test.for(GRABS)(
 			for (const [i, one] of lats.entries()) {
 				expect(one).toBeGreaterThanOrEqual((lats[i - 1] ?? one) - 0.05);
 			}
-			expect(lats.at(-1)).toBeGreaterThan(75);
+			expect(lats.at(-1)).toBeGreaterThan(85);
 			if (hand === slant) continue;
+			// Otherwise this would not test how it stops when little of the way is left.
+			if (grab === 'direct') expect(lats[all.result.drawn - 1]).toBeGreaterThan(80);
 			// It does not turn round either. Near a pole 2 degrees are 1 pixel.
 			for (const frame of all.frames) expect(Math.abs(turn(lng, frame.lng))).toBeLessThan(2);
 		}
@@ -341,6 +369,25 @@ test.for(GRABS)(
 	}
 );
 
+test('the glide knows how near to a pole MapLibre lets the middle come', async ({ startSite }) => {
+	const page = await open(await startSite(), 'direct');
+	const { width, height, all } = await page.evaluate(() => {
+		const map = window.__ventusMap;
+		if (!map) throw new Error('no map');
+		const { clientWidth: width, clientHeight: height } = map.getContainer();
+		const all = [-2, 0, 2, 2.5, 3, 4, 5, 8].map((zoom) => {
+			map.jumpTo({ center: [5, 90], zoom });
+			return { zoom: map.getZoom(), lat: map.getCenter().lat };
+		});
+		return { width, height, all };
+	});
+	expect(all[0]?.lat).toBe(90);
+	expect(all.at(-1)?.lat).toBeLessThan(86);
+	for (const { zoom, lat } of all) {
+		expect(furthestLatitude(globeRadius(zoom, lat), width, height), `${zoom}`).toBeCloseTo(lat, 6);
+	}
+});
+
 test.for(GRABS)(
 	'a hand that is lost never leaves the globe caught or turning for ever (%s)',
 	slow,
@@ -353,10 +400,12 @@ test.for(GRABS)(
 				await page.mouse.move(640, 430);
 				await page.mouse.down();
 				await page.mouse.move(legend.x + 20, legend.y + 20, { steps: 5 });
+				// Without a push, so that the test need not wait for a glide.
+				await wait(150);
 				await page.mouse.up();
 			},
 			'outside the window, noticed': async () => {
-				await gesture(page, 'mouse', { ...STRONG, ending: 'never' });
+				await gesture(page, 'mouse', { ...STRONG, speed: [250, 0], ending: 'never' });
 				await page.evaluate(() => {
 					const init = { bubbles: true, clientX: -50, clientY: 300 };
 					document.dispatchEvent(new MouseEvent('mouseup', init));

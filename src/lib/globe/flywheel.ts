@@ -11,7 +11,7 @@ import type {
 	LngLat,
 	Point
 } from 'maplibre-gl';
-import { globeRadius, horizonAngle, LAST_LATITUDE, levelsBelowEquator } from './view';
+import { furthestLatitude, globeRadius, horizonAngle, levelsBelowEquator } from './view';
 
 /**
  * The numbers that shape how heavy the globe feels. Speeds are those of the middle of the map, in
@@ -44,7 +44,10 @@ const FRAME = 16;
  * milliseconds. The zoom of one turn of the wheel takes longer than the second.
  */
 const BRAKE = { resting: 80, zooming: 120 };
-/** The globe is slowed down before a pole over about this time, in milliseconds. */
+/**
+ * The globe is slowed down before a pole over about this time, in milliseconds. If it is let go too fast
+ * and too near for that, it takes the whole way that is left.
+ */
 const POLE_BRAKE = 600;
 /** A glide is calculated in steps of this length, in milliseconds. */
 const STEP = 4;
@@ -66,6 +69,8 @@ export interface Push {
 	readonly east: number;
 	readonly north: number;
 }
+
+const speedOf = ({ east, north }: Push) => Math.hypot(east, north);
 
 /** What is left of a speed after a time in milliseconds. */
 type Friction = (speed: number, ms: number) => number;
@@ -107,21 +112,34 @@ function pushBetween(from: Place, to: Place, ms: number, radius: number): Push {
 	return { east: speed(east) * Math.cos(radians(from.lat)), north: speed(to.lat - from.lat) };
 }
 
-/**
- * How a globe with this radius in pixels goes on after a push, with north at the top. It turns like a
- * globe on a stand: around its axis without end, but not over a pole. It is slowed down before the
- * pole instead. Neither the middle of the map nor the globe itself ever gets faster.
- */
-export function glide(start: Place, push: Push, radius: number, friction: Friction): Glide {
-	const pole = Math.sign(push.north);
-	const last = Math.abs(start.lat) > LAST_LATITUDE ? 90 : LAST_LATITUDE;
-	/** How far it is to the last latitude, in pixels. */
-	const room = (lat: number) => Math.max(0, radians(last) - pole * lat) * radius;
+/** The size of a globe, and how far it can be turned. */
+export interface Size {
+	/** In pixels. */
+	readonly radius: number;
+	/** The last latitude that the middle of the map can reach, in degrees. */
+	readonly furthest: number;
+}
 
-	const first = Math.hypot(push.east, push.north);
+/**
+ * How a globe goes on after a push, with north at the top. It turns like a globe on a stand: around its
+ * axis without end, but not over a pole. It is slowed down before the pole instead. Neither the middle
+ * of the map nor the globe itself ever gets faster.
+ */
+export function glide(
+	start: Place,
+	push: Push,
+	{ radius, furthest }: Size,
+	friction: Friction
+): Glide {
+	const pole = Math.sign(push.north);
+	/** How far it is to the last latitude, in pixels. */
+	const room = (lat: number) => Math.max(0, radians(furthest) - pole * lat) * radius;
+
+	const first = speedOf(push);
 	let [lng, lat] = [radians(start.lng), radians(start.lat)];
 	let north = Math.abs(push.north);
-	// From the start, if it is too fast for the way to the pole. Then the first speed is no step.
+	// Before the pole each moment takes the same part of the speed: the softest end for the way that is
+	// left. If the globe is too fast to do that in the usual time, it begins at once and takes less.
 	const poleBrake = north > 0 ? clamp((room(lat) / north) * 1000, STEP, POLE_BRAKE) : POLE_BRAKE;
 	/** Which part of the push goes to the pole: 0 along a parallel, 1 along a meridian. */
 	const toPole = first > 0 ? (north / first) ** 2 : 0;
@@ -217,6 +235,8 @@ interface Hold {
 	/** Where the grabbed place was in the last frame. */
 	drawn: Point;
 	drawnAt: number;
+	/** The middle of the map in the frame before the last one, and when that was drawn. */
+	before: { readonly center: Place; readonly at: number } | undefined;
 	/** More than one is a pinch. The mouse counts as one. */
 	fingers: number;
 	/** Whether the hand has moved, so that this is more than a press. */
@@ -385,8 +405,10 @@ class FlywheelHandler implements Handler, Flywheel {
 		return this.#options.heavy && !this.#options.reducedMotion() ? FEEL.delay : 0;
 	}
 
-	get #radius(): number {
-		return globeRadius(this.#map.getZoom(), this.#map.getCenter().lat);
+	get #size(): Size {
+		const { clientWidth, clientHeight } = this.#map.getContainer();
+		const radius = globeRadius(this.#map.getZoom(), this.#map.getCenter().lat);
+		return { radius, furthest: furthestLatitude(radius, clientWidth, clientHeight) };
 	}
 
 	/** Ends a glide. Any answer to a press, even an empty one, also ends a zoom that is running. */
@@ -403,6 +425,7 @@ class FlywheelHandler implements Handler, Flywheel {
 			gotAt: at,
 			drawn: point,
 			drawnAt: -Infinity,
+			before: undefined,
 			fingers: 1,
 			turned: false
 		};
@@ -447,6 +470,10 @@ class FlywheelHandler implements Handler, Flywheel {
 		const caughtUp = hold.got.dist(hold.hand.place) < UNSEEN;
 		if (caughtUp) hold.got = hold.hand.place;
 		const result = this.#pull(hold, hold.got);
+		// Not after the first frame, nor for a second one at the same time.
+		if (hold.drawnAt > 0 && now > hold.drawnAt) {
+			hold.before = { center: this.#map.getCenter(), at: hold.drawnAt };
+		}
 		hold.drawn = hold.got;
 		hold.drawnAt = Math.max(now, hold.drawnAt);
 		// While the hand rests nothing is drawn.
@@ -475,12 +502,7 @@ class FlywheelHandler implements Handler, Flywheel {
 		// With a delay the globe has a speed of its own: that of the next frame if it were still held.
 		const speed = this.#delay > 0 ? this.#following(hold, FRAME).sub(hold.got).div(FRAME) : hand;
 		const friction = hand.mag() > 0 ? glideFriction : brake(BRAKE.resting);
-		const path = glide(
-			this.#map.getCenter(),
-			this.#pushOf(hold.drawn, speed),
-			this.#radius,
-			friction
-		);
+		const path = glide(this.#map.getCenter(), this.#pushOf(hold, speed), this.#size, friction);
 		if (path.duration === 0) return undefined;
 		// The way since the last frame is still to be drawn. Usually it began in that frame.
 		const undrawn = hold.got.dist(hold.drawn) / speed.mag();
@@ -488,18 +510,26 @@ class FlywheelHandler implements Handler, Flywheel {
 		return { glide: path, startedAt, drawnAt: startedAt };
 	}
 
-	/** How the middle of the map moves when the globe is pulled at this point, in pixels per millisecond. */
-	#pushOf(point: Point, speed: Point): Push {
+	/** How the middle of the map goes on when the globe is pulled on like this, in pixels per millisecond. */
+	#pushOf({ drawn, drawnAt, before }: Hold, speed: Point): Push {
 		const map = this.#map;
+		const { radius } = this.#size;
 		const center = map.getCenter();
 		// Beside the globe MapLibre pulls at the middle.
-		const onGlobe = map.project(map.unproject(point)).dist(point) < 1;
-		const from = onGlobe ? point : map.project(center);
+		const onGlobe = map.project(map.unproject(drawn)).dist(drawn) < 1;
+		const from = onGlobe ? drawn : map.project(center);
 		const next = map.calculateAnchoredCameraOptions({
 			anchorLocation: map.unproject(from),
 			anchorScreenPoint: from.add(speed.mult(FRAME))
 		});
-		return pushBetween(center, next.center as LngLat, FRAME, this.#radius);
+		const goal = next.center as LngLat;
+		const push = pushBetween(center, goal, FRAME, radius);
+		if (Math.abs(goal.lat) < 90 || !before) return push;
+		// When the pull passes a pole on one side, MapLibre puts the pole in the middle at once. This jump
+		// is not the speed of the globe: it is let go no faster than it was.
+		const last = pushBetween(before.center, center, drawnAt - before.at, radius);
+		const part = Math.min(1, speedOf(last) / Math.max(speedOf(push), 1e-6));
+		return { east: push.east * part, north: push.north * part };
 	}
 
 	#drawRun(run: Run, now: number): HandlerResult | void {
@@ -513,9 +543,10 @@ class FlywheelHandler implements Handler, Flywheel {
 		const map = this.#map;
 		const way = this.#panBy(glide.at(drawnAt - startedAt), glide.at(run.drawnAt - startedAt));
 		// At the highest level the map is flat. There MapLibre does not move it when it is pulled exactly
-		// in its middle. The wheel zooms around a point of its own, which must not be replaced.
-		const beside = map.project(map.getCenter());
-		beside.x += 1;
+		// in its middle. The point beside it lies in the direction of the pull: elsewhere the pull would
+		// also turn the globe around a near pole. The wheel zooms around a point of its own, which must
+		// not be replaced.
+		const beside = map.project(map.getCenter()).add(way.mult(1 / Math.max(way.mag(), 1e-6)));
 		return {
 			panDelta: way,
 			...(!map.scrollZoom.isActive() && { around: beside }),
@@ -531,9 +562,11 @@ class FlywheelHandler implements Handler, Flywheel {
 		const [east, north] = [to.lng - from.lng, to.lat - from.lat];
 		// After a very long frame the goal may be behind the horizon, where nothing can be pulled.
 		const angle = Math.hypot(east * Math.cos(radians(center.lat)), north);
-		const reach = degrees(horizonAngle(this.#radius, map.getContainer().clientHeight)) * 0.6;
+		const reach = degrees(horizonAngle(this.#size.radius, map.getContainer().clientHeight)) * 0.6;
 		const part = Math.min(1, reach / Math.max(angle, 1e-12));
-		const goal = map.project([center.lng + east * part, center.lat + north * part]);
+		// A place beyond the pole, by a rounding error, is an error for MapLibre.
+		const lat = clamp(center.lat + north * part, -90, 90);
+		const goal = map.project([center.lng + east * part, lat]);
 		return map.project(center).sub(goal);
 	}
 
@@ -543,7 +576,7 @@ class FlywheelHandler implements Handler, Flywheel {
 		if (!run) return;
 		const push = run.glide.pushAt(run.drawnAt - run.startedAt);
 		this.#run = {
-			glide: glide(this.#map.getCenter(), push, this.#radius, brake(BRAKE.zooming)),
+			glide: glide(this.#map.getCenter(), push, this.#size, brake(BRAKE.zooming)),
 			startedAt: run.drawnAt,
 			drawnAt: run.drawnAt
 		};

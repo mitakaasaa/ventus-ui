@@ -36,6 +36,22 @@ export function globeRadius(zoom: number, latitude: number): number {
 	return (WORLD_SIZE * 2 ** (zoom + levelsBelowEquator(latitude))) / (2 * Math.PI);
 }
 
+/** The area beyond `LAST_LATITUDE` fades out of reach while it grows to this many times the window. */
+const POLE_AREA_FADE = 4;
+
+/**
+ * How near to a pole the middle of the map can come, for a globe with this radius in pixels. All the
+ * way, as long as the area beyond `LAST_LATITUDE` fits into the window. MapLibre stops there: see
+ * `getMaxLatitude` in its `camera_constrain.ts`.
+ */
+export function furthestLatitude(radius: number, width: number, height: number): number {
+	const area = 90 - LAST_LATITUDE;
+	const areaInWindows = (radius * area * Math.PI) / 180 / (Math.min(width, height) / 2);
+	if (areaInWindows <= 1) return 90;
+	const left = Math.max(0, (POLE_AREA_FADE - areaInWindows) / (POLE_AREA_FADE - 1));
+	return LAST_LATITUDE + (area * left) / areaInWindows;
+}
+
 /** From the camera to the middle of the map, in pixels. */
 const cameraDistance = (height: number) => height / 2 / Math.tan(FIELD_OF_VIEW / 2);
 
