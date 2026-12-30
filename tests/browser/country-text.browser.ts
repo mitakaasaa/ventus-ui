@@ -2,12 +2,16 @@
 // the names that the calculation uses is compared with what the globe really draws.
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
+import countryLevels from '../../src/lib/globe/country-levels.json' with { type: 'json' };
+import type { CountryName } from '../../src/lib/globe/moved-names.ts';
 import { measureText, project, readPoints, type Box } from '../../scripts/country-levels.ts';
 import { jump, openGlobe, type Place } from './globe.ts';
 import { test } from './site.ts';
 
 /** Countries whose names have one to three lines, from the most southern to the most northern. */
 const COUNTRIES = ['ZA', 'CD', 'CF', 'AE', 'EG', 'US', 'KP', 'FR', 'GB', 'RU'];
+
+const levels: Readonly<Record<string, CountryName>> = countryLevels;
 
 /** The text grows from level 1 to level 6. */
 const LEVELS = [1, 3.5, 8];
@@ -25,9 +29,19 @@ async function hideAllButNames(page: Page): Promise<void> {
 
 /** Draws only the name of this country, in the middle, and returns the box around its pixels. */
 async function drawnBox(page: Page, country: string, at: Place, level: number): Promise<Box> {
-	await page.evaluate((code) => {
-		window.__ventusMap?.setFilter('places', ['==', ['get', 'iso_a2'], code]);
-	}, country);
+	const isMoved = levels[country]?.moved !== undefined;
+	await page.evaluate(
+		(code, moved) => {
+			// The tiles also have a moved name at its old place.
+			window.__ventusMap?.setFilter('places', [
+				'all',
+				['==', ['get', 'iso_a2'], code],
+				['==', ['has', 'moved'], moved]
+			]);
+		},
+		country,
+		isMoved
+	);
 	await jump(page, at, level);
 	return page.evaluate(
 		() =>
@@ -84,8 +98,9 @@ test.for(['en', 'ru'] as const)(
 		for (const country of COUNTRIES) {
 			const point = points[country];
 			if (!point) throw new Error(`no point for ${country}`);
+			const { lng, lat } = levels[country]?.moved ?? point;
 			for (const level of LEVELS) {
-				const drawn = await drawnBox(page, country, [point.lng, point.lat], level);
+				const drawn = await drawnBox(page, country, [lng, lat], level);
 				const { lines, ...measured } = measureText(point[`name:${language}`], level);
 
 				lineCounts.add(lines);
@@ -133,7 +148,7 @@ test('a place around the middle is where the calculation puts it', async ({ star
 			}));
 		});
 		for (const { at, pixels } of places) {
-			const [x, y] = project(at, middle, level, mapHeight);
+			const { x, y } = project(at, middle, level, mapHeight);
 			const by = Math.hypot(x - pixels[0], y - pixels[1]);
 			expect(by, `${pixels.join()} from ${middle.join()} at level ${level}`).toBeLessThan(0.5);
 		}

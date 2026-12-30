@@ -338,6 +338,7 @@ describe('isWholeTile', () => {
 		['a second layer without its content', new Uint8Array([...long, 0x1a, 5])],
 		['a layer without its length', new Uint8Array([...TILE, 0x1a])],
 		['a length without its end', long.subarray(0, 2)],
+		['a number where a layer should be', new Uint8Array([...TILE, 0x18, 5])],
 		['a page of text', new TextEncoder().encode('<!doctype html><title>Sign in</title>')]
 	])('refuses %s', (_what, bytes) => {
 		expect(isWholeTile(bytes)).toBe(false);

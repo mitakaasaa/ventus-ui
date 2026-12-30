@@ -9,6 +9,7 @@
 	import { getLanguage } from '../i18n';
 	import { fontFaces, readToken } from '../theme';
 	import { globeTexts } from './messages';
+	import { addMovedNames, requestTile } from './moved-names';
 	import {
 		globeStyle,
 		hideOutlines,
@@ -50,6 +51,7 @@
 		]);
 		// After the build the library does not find its worker by itself.
 		maplibre.setWorkerUrl(workerUrl);
+		addMovedNames(maplibre);
 		return maplibre;
 	}
 
@@ -89,6 +91,7 @@
 				lang: language.current,
 				tilesUrl: PUBLIC_TILES_URL
 			}),
+			transformRequest: requestTile,
 			locale: { 'Map.Title': t.map },
 			center: FIRST_CENTER,
 			zoom: firstZoom(container.clientWidth, container.clientHeight),
