@@ -8,6 +8,7 @@
 	"scripts": {
 		"dev": "bun --bun vite dev",
 		"offline": "bun --no-orphans scripts/offline.ts",
+		"country-levels": "bun scripts/country-levels.ts",
 		"build": "bun --bun vite build",
 		"serve": "bun scripts/serve.ts",
 		"start": "bun scripts/start.ts",
@@ -19,6 +20,7 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
+		"@mapbox/vector-tile": "^3.0.0",
 		"@maplibre/maplibre-gl-style-spec": "^27.7.0",
 		"@sveltejs/adapter-node": "^6.0.8",
 		"@sveltejs/kit": "^3.7.0",
@@ -29,8 +31,10 @@
 		"eslint": "^10.17.0",
 		"eslint-config-prettier": "^10.2.0",
 		"eslint-plugin-svelte": "^3.24.1",
+		"fontkit": "^3.1.1",
 		"globals": "^17.15.1",
 		"jsdom": "^31.3.0",
+		"pbf": "^5.2.1",
 		"prettier": "^3.10.3",
 		"prettier-plugin-svelte": "^4.2.0",
 		"prettier-plugin-tailwindcss": "^0.8.1",
