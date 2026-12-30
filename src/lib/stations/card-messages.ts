@@ -6,6 +6,7 @@ export const cardTexts = defineMessages({
 		source: (provider: string) => `Source: ${provider}`,
 		measured: (age: string) => `Measured ${age}`,
 		noData: 'No data yet',
+		lastData: (age: string) => `No values now. Last data ${age}`,
 		license: 'Licence',
 		changes: (changes: string) => `Changes: ${changes}`
 	},
@@ -13,6 +14,7 @@ export const cardTexts = defineMessages({
 		source: (provider) => `Источник: ${provider}`,
 		measured: (age) => `Измерено ${age}`,
 		noData: 'Данных пока нет',
+		lastData: (age) => `Сейчас значений нет. Последние данные ${age}`,
 		license: 'Лицензия',
 		changes: (changes) => `Изменения: ${changes}`
 	}
