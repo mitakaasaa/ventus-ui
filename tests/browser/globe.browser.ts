@@ -1,7 +1,9 @@
 import type { Page } from 'puppeteer-core';
 import { beforeAll, expect } from 'vitest';
 import { LABEL_LAYERS } from '../../src/lib/globe/style.ts';
+import { globeRadius } from '../../src/lib/globe/view.ts';
 import { openGlobe, settle } from './globe.ts';
+import { turn } from './hand.ts';
 import { test } from './site.ts';
 import { savedTiles, TILES_URL } from './tiles.ts';
 
@@ -9,6 +11,8 @@ let tiles: Awaited<ReturnType<typeof savedTiles>>;
 beforeAll(async () => {
 	tiles = await savedTiles();
 });
+
+const size = ([, latitude = NaN, zoom = NaN]: readonly number[]) => globeRadius(zoom, latitude);
 
 /** The places of the camera while `action` moves it: longitude, latitude and zoom. */
 async function movesDuring(page: Page, action: () => Promise<void>) {
@@ -31,9 +35,13 @@ async function movesDuring(page: Page, action: () => Promise<void>) {
 	const places = await page.evaluate(() => Reflect.get(window, 'moves') as number[][]);
 	const [from, to] = [places[0], places.at(-1)] as [number[], number[]];
 	return {
-		east: (to[0] ?? NaN) - (from[0] ?? NaN),
+		// Step by step, because after a push the globe may turn by more than half.
+		east: places
+			.slice(1)
+			.reduce((sum, place, i) => sum + turn(places[i]?.[0] ?? NaN, place[0] ?? NaN), 0),
 		north: (to[1] ?? NaN) - (from[1] ?? NaN),
-		zoom: (to[2] ?? NaN) - (from[2] ?? NaN),
+		// Of the size of the globe. The level alone also changes with the latitude in the middle.
+		zoom: Math.log2(size(to) / size(from)),
 		/** How many different places it was drawn at, without the first. */
 		steps: new Set(places.map(String)).size - 1
 	};
@@ -115,7 +123,7 @@ test('the globe is zoomed by the wheel and the buttons', async ({ startSite }) =
 test('a mouse released over the legend lets go of the globe', async ({ startSite }) => {
 	const page = await openGlobe(await startSite());
 	const isMoving = () => page.evaluate(() => window.__ventusMap?.isMoving());
-	// After the release the globe glides on for up to 2 seconds.
+	// After the release the globe glides on for some seconds.
 	const timeout = 10_000;
 	const legend = await (await page.$('main section'))?.boundingBox();
 	if (!legend) throw new Error('no legend');
