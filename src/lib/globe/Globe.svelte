@@ -17,7 +17,7 @@
 		type GlobeColours
 	} from './style';
 	import { watchTiles } from './tiles';
-	import { FIRST_CENTER, firstZoom, lowestZoom, TILT } from './view';
+	import { FIRST_CENTER, firstZoom, lowestZoom, MAX_ZOOM, TILT } from './view';
 	import { hasWebGl2, isWebGlError } from './webgl';
 
 	type DebugDisplay = typeof import('./DebugDisplay.svelte').default;
@@ -93,7 +93,7 @@
 			center: FIRST_CENTER,
 			zoom: firstZoom(container.clientWidth, container.clientHeight),
 			minZoom: 0,
-			maxZoom: 12,
+			maxZoom: MAX_ZOOM,
 			pixelRatio: pixelRatio(),
 			// The credit and the buttons are below, in the look and language of the site.
 			attributionControl: false,

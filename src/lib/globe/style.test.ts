@@ -15,6 +15,7 @@ import {
 	showOutlines,
 	type GlobeColours
 } from './style';
+import { MAX_ZOOM } from './view';
 import outlines from '../../../static/globe/outlines.json';
 
 const colours: GlobeColours = {
@@ -173,6 +174,63 @@ describe('what is drawn', () => {
 	});
 });
 
+describe('the cover of coasts that do not exist', () => {
+	/** The parts of the cover at this level, as `[west, south, east, north]`, without the pole. */
+	function strips(level: number) {
+		const { filter } = featureFilter(layer('false-coasts').filter, 'filter');
+		const source = styleIn('en').sources['false-coasts'];
+		if (source?.type !== 'geojson') throw new Error('no cover');
+		const { features } = source.data as unknown as {
+			features: {
+				properties: Properties;
+				geometry: { coordinates: [number, number][][][] };
+			}[];
+		};
+		const shown = features.filter(({ properties }) =>
+			filter({ zoom: level }, { type: 'Polygon', properties })
+		);
+		const [pole, ...rest] = shown;
+		expect(pole?.properties).toEqual({});
+		return rest.flatMap(({ geometry }) =>
+			geometry.coordinates.map(([ring = []]) => {
+				const [lngs, lats] = [ring.map(([lng]) => lng), ring.map(([, lat]) => lat)];
+				return [
+					Math.min(...lngs),
+					Math.min(...lats),
+					Math.max(...lngs),
+					Math.max(...lats)
+				] as const;
+			})
+		);
+	}
+	const levels = Array.from({ length: MAX_ZOOM + 1 }, (_, level) => level);
+
+	test.each(levels)('at level %i lies on both sides of 180° at sea, and not on land', (level) => {
+		const sidesAt = (latitude: number) =>
+			new Set(
+				strips(level)
+					.filter(([, south, , north]) => south < latitude && latitude < north)
+					.map(([west]) => (west < 0 ? 'east of it' : 'west of it'))
+			).size;
+
+		// The coast of Fiji is at 16.97° S. At level 2 the strip begins a quarter of a pixel, 0.04°, below.
+		for (const sea of [80, 70, 60, 30, 0, -17.02, -40, -70]) expect(sidesAt(sea)).toBe(2);
+		// Wrangel Island, Chukotka and Antarctica.
+		for (const land of [71.2, 68.9, 67, 65.2, -84.9]) expect(sidesAt(land)).toBe(0);
+		// Fiji, which is one island up to level 1, and the Ross Ice Shelf, which is there from level 6.
+		for (const land of level < 2 ? [-16.3] : [-16.16, -16.5, -16.85]) expect(sidesAt(land)).toBe(0);
+		if (level >= 6) expect(sidesAt(-80)).toBe(0);
+	});
+
+	test.each(levels)('at level %i is at most half a pixel wide where coasts cross it', (level) => {
+		for (const [west, south, east] of strips(level)) {
+			// South of Fiji it is wider in the east, but only at sea.
+			if (west < 0 && south < -70) continue;
+			expect(((east - west) / 360) * 512 * 2 ** level).toBeLessThanOrEqual(0.5);
+		}
+	});
+});
+
 test('loading the tiles anew keeps every layer in its place, also those of others', () => {
 	const style = styleIn('ru');
 	const own = { id: 'own', type: 'circle', source: 'own' } as const;
@@ -234,7 +292,7 @@ describe('the outlines', () => {
 
 		expect(validateStyleMin(style)).toEqual([]);
 		expect(style.layers[0]?.paint).toEqual({ 'background-color': colours.sea });
-		expect(layer('pole', style).paint).toMatchObject({ 'fill-color': colours.sea });
+		expect(layer('false-coasts', style).paint).toMatchObject({ 'fill-color': colours.sea });
 		expect(style.layers.map((one) => one.id)).toContain('outlines');
 
 		hideOutlines(mapWith(style), colours);

@@ -6,6 +6,7 @@ import type {
 	StyleSpecification
 } from 'maplibre-gl';
 import type { Lang } from '../i18n';
+import { MAX_ZOOM } from './view';
 
 export interface GlobeColours {
 	readonly land: string;
@@ -73,7 +74,7 @@ export function setLabelLanguage(map: Pick<GlobeMap, 'setLayoutProperty'>, lang:
 /**
  * Draws coasts and borders from a file of our own, below all data. Without tiles nobody knows where
  * the sea is, so the whole globe gets its colour: then it stands out from the black page, and the
- * layer `pole` does not stand out from it.
+ * layer `false-coasts` does not stand out from it.
  */
 export function showOutlines(
 	map: Pick<GlobeMap, 'addSource' | 'addLayer' | 'setPaintProperty'>,
@@ -131,6 +132,100 @@ export function renewTiles(
 	}
 }
 
+type Range = readonly [north: number, south: number];
+
+/**
+ * Where there is sea at 180°, by the first level of the tiles that it holds for, rounded by up to
+ * 0.02° towards the sea. The coasts of the tiles come from Natural Earth up to level 5 (1:110 million,
+ * then 1:50 and 1:10 million) and from OpenStreetMap above, so the latitudes differ.
+ *
+ * Read from the tiles in tests/fixtures/tiles: levels 0 and 1, and all coasts of level 6 and higher
+ * except Antarctica, from the tiles 7-0-*. No tile is saved for the others: levels 2 to 5 are from
+ * `ne_50m_ocean` and `ne_10m_ocean` of Natural Earth 5.1.2, and the Ross Ice Shelf, which is land
+ * from level 6 on, is from way 1015000999 of OpenStreetMap.
+ */
+const SEA_AT_DATE_LINE: readonly { readonly from: number; readonly ranges: readonly Range[] }[] = [
+	{
+		from: 0,
+		ranges: [
+			[85, 71.53],
+			[70.83, 68.98],
+			[64.97, -16.04],
+			[-16.56, -84.7]
+		]
+	},
+	{
+		from: 2,
+		ranges: [
+			[85, 71.54],
+			[70.99, 68.99],
+			[65.06, -16.12],
+			[-16.17, -16.44],
+			[-16.54, -16.77],
+			[-16.97, -84.34]
+		]
+	},
+	{
+		from: 6,
+		ranges: [
+			[85, 71.54],
+			[70.97, 68.98],
+			[65.03, -16.13],
+			[-16.17, -16.48],
+			[-16.53, -16.76],
+			[-16.97, -77.7]
+		]
+	}
+];
+
+/**
+ * Strips of sea along 180° for one level of the tiles. They are a quarter of a pixel wide on each
+ * side, and end as far from the coasts, so that they touch no land; this doubles until the next level.
+ * Where they look narrower, near the edge of the globe and the south pole, their outlines cover: these
+ * always have the width of a coast. An outline is half transparent at its sides, so each strip is
+ * there several times.
+ *
+ * A tile of level 1 that is enlarged until better ones are there has its false line up to 0.04° east
+ * of 180°. From Fiji to Antarctica there is no land within 0.08°, so the strip covers that too.
+ */
+function dateLine(level: number) {
+	const width = (0.25 * 360) / (512 * 2 ** level);
+	const ranges = SEA_AT_DATE_LINE.findLast(({ from }) => from <= level)?.ranges ?? [];
+	/** The same distance to the north or south. */
+	const height = (latitude: number) => width * Math.cos((latitude * Math.PI) / 180);
+	const strip = (west: number, east: number, [coastInNorth, coastInSouth]: Range) => {
+		const [north, south] = [
+			coastInNorth - height(coastInNorth),
+			coastInSouth + height(coastInSouth)
+		];
+		return [
+			[
+				[west, south],
+				[east, south],
+				[east, north],
+				[west, north],
+				[west, south]
+			]
+		];
+	};
+	return {
+		type: 'Feature' as const,
+		properties: { level },
+		geometry: {
+			type: 'MultiPolygon' as const,
+			// One for each side: at level 0 MapLibre leaves out what crosses 180°.
+			coordinates: ranges.flatMap((range) => {
+				const isSouth = range === ranges.at(-1);
+				const strips = [
+					strip(180 - width, 180, range),
+					strip(-180, -180 + (isSouth ? Math.max(width, 0.05) : width), range)
+				];
+				return Array.from({ length: 3 }, () => strips).flat();
+			})
+		}
+	};
+}
+
 /** Black land in a nearly black sea, with thin lines of light. Every layer costs drawing time. */
 export function globeStyle({
 	colours,
@@ -151,18 +246,30 @@ export function globeStyle({
 		'font-faces': fonts,
 		sources: {
 			[TILES]: { type: 'vector', url: tilesUrl, maxzoom: TILES_MAX_ZOOM },
-			pole: {
+			'false-coasts': {
 				type: 'geojson',
+				// Else the strips, less than a pixel wide, could be simplified away.
+				tolerance: 0,
 				data: {
-					type: 'Polygon',
-					coordinates: [
-						[
-							[-180, 84.5],
-							[180, 84.5],
-							[180, 90],
-							[-180, 90],
-							[-180, 84.5]
-						]
+					type: 'FeatureCollection',
+					features: [
+						{
+							type: 'Feature',
+							properties: {},
+							geometry: {
+								type: 'Polygon',
+								coordinates: [
+									[
+										[-180, 84.5],
+										[180, 84.5],
+										[180, 90],
+										[-180, 90],
+										[-180, 84.5]
+									]
+								]
+							}
+						},
+						...Array.from({ length: MAX_ZOOM + 1 }, (_, level) => dateLine(level))
 					]
 				}
 			}
@@ -177,11 +284,13 @@ export function globeStyle({
 				paint: { 'fill-color': colours.sea, 'fill-outline-color': colours.coast }
 			},
 			{
-				// The tiles end at 85° north, where the sea would get a coast. This covers it.
-				id: 'pole',
+				// Covers coasts that do not exist. The tiles end at 85° north, where the sea would get one,
+				// and at 180° the polygon of the sea has a slit from Fiji to Antarctica.
+				id: 'false-coasts',
 				type: 'fill',
-				source: 'pole',
-				paint: { 'fill-color': colours.sea, 'fill-antialias': false }
+				source: 'false-coasts',
+				filter: ['any', ['!', ['has', 'level']], ['==', ['get', 'level'], ['zoom']]],
+				paint: { 'fill-color': colours.sea }
 			},
 			{
 				...borders,
