@@ -1,12 +1,12 @@
 # ventus-ui: plan
 
 Status: approved
-Approved on: 2026-12-29, all phases. Phase 1 is done. Phase 1.1 was added on 2026-12-30 and is not approved yet
+Approved on: 2026-12-29, all phases. Phase 1 is done. Phase 1.1 was approved on 2026-12-30
 
 ## In short
 - A fast web interface in a restrained neon style on black for the running service ventus-meteo. For people who want to see current weather at stations and how well the stations work.
 - Done: phase 1, an interactive globe with all stations (about 19,000), a card with status and measurements on hover, and a simple start page.
-- Next is phase 1.1 (draft): the movement of the globe, its labels and the station panel, from the feedback of the user.
+- Next is phase 1.1 (sprint 02): the movement of the globe, its names and edge, and a fixed station panel, from the feedback of the user.
 - Then: filters, live updates and station history (phase 2), the monitoring page with charts (phase 3), the full start page, guides and polish (phase 4).
 - The globe uses MapLibre and TypeScript, not Blood: the graphics card does the work, and Blood is an early pre-alpha.
 - A small Bun server of our own stands between the browser and ventus-meteo. The backend is not changed.
@@ -120,40 +120,65 @@ Legal limits:
 - [ ] A text missing in one of the languages makes a check fail.
 
 ### Phase 1.1: The globe feels right
-Status: draft from the user's feedback of 2026-12-30, to be confirmed before its sprint (sprint 02). The points under "To settle" are open.
-- Goal: the globe turns like a heavy flywheel, stays readable, and reading stations does not flicker.
-- Now: the black land runs into the black background at the edge of the globe. The card jumps beside the mouse and covers the map. Labels lag behind quick turns and show through the globe. Country names cover whole countries. The globe starts and stops abruptly.
-- Afterwards: see the requirements.
+Sprint 02. From the user's feedback of 2026-12-30, open points settled with the user on the same day.
+- Goal: the globe turns like a heavy flywheel and stays readable, and reading stations does not flicker.
+- Now: the black land runs into the black background at the edge of the globe. The card jumps beside the mouse and covers the map. Labels lag behind quick turns and show through the globe. Country names are larger than their countries. The globe starts and stops abruptly.
+- Afterwards: a thin line closes the globe. A frosted panel at the top left holds the scale and the last station pointed at. Names fade out during a turn and come back when the globe comes to rest. A country is named only when its name fits. The globe turns with weight and comes to rest softly.
+- How to check it: open the globe, push it hard and let go, watch the names and the edge until it rests. Sweep the mouse across Germany and watch the panel. Zoom from the whole globe into Switzerland, step by step, and watch the names.
+- Order: the movement (R12) comes first with both variants, because the user has to try it before the names (R10) are built on it.
 - Depends on: phase 1
 
 #### R8: The edge of the globe is visible everywhere.
-- A thin line like that of the coasts runs around the globe, also where black land meets the black background, at every zoom at which the edge can be seen, and also without map tiles.
+- [ ] A thin unbroken line in the colour of the coasts, 1 to 2 pixels wide, runs around the whole globe, also where black land meets the black background.
+- [ ] It is there at every zoom level at which the edge is in the window, with any place in the middle, including both poles, during a turn, and without map tiles.
+- [ ] It adds no frames while the globe rests.
 
 #### R9: The station is shown in a fixed panel on the left, not beside the mouse.
-- One panel at the top left holds the temperature scale and, below it, the station pointed at. It never moves with the mouse and does not cover the middle of the map.
-- It looks like frosted glass, with slightly shining edges, and can be told apart from the background. The globe stays as smooth as in R5 with it; the user measures again.
-- Sweeping the mouse over many stations does not make the panel flicker.
+Replaces in R4: "The card appears within 100 ms" and "The card is completely visible also at the edge of the window". The other criteria of R4 stay.
+- [ ] One panel at the top left holds the temperature scale, the number of stations and the time of the data, and below them the station pointed at. Its position and width never change with the mouse. In a window of 1280 × 800 it is at most 30 % of the width; what is too long scrolls inside.
+- [ ] The panel changes to another station when the mouse has rested on it for 100 ms, and is drawn at most 100 ms later. Sweeping over 50 stations without resting changes nothing in the panel.
+- [ ] When the mouse leaves the station, or the globe is turned or zoomed, the last station stays, and the ring stays on its point and moves with it. Behind the globe the ring is not visible.
+- [ ] Escape and a button in the panel close the station; the scale stays. Before the first station the panel says in one line how to choose one.
+- [ ] On the way from the point into the panel the station does not change unless the mouse rests on another one, so that links can be followed and long content scrolled.
+- [ ] Several stations at one point are all listed, as before.
+- [ ] The panel looks like frosted glass with slightly shining edges, and can be told apart from land, sea and background. Its text has a contrast of at least 4.5:1 over any part of the map, also over many bright points.
+- [ ] R5 still holds with the panel: at least 50 frames per second. The user measures it. If it fails, the panel becomes a denser background without blur.
+- [ ] In a window narrower than 640 pixels the scale is at the top, and a tapped station opens at the bottom over the full width, on at most half of the height. A tap elsewhere closes it.
 
-#### R10: Labels are not drawn while the globe turns quickly.
-- When the user grabs the globe to turn it, all names fade out within 250 to 330 ms. They fade in equally long once the globe is so slow that it will stop within one second.
-- No name is ever seen through the globe.
-- With reduced motion they disappear and appear without fading.
+#### R10: Names are not drawn while the globe turns quickly.
+- [ ] When the globe is grabbed and moved, all names on it fade out within 250 to 330 ms. Pressing without moving hides nothing.
+- [ ] They stay away while the button or finger is held, and fade in equally long as soon as the globe is so slow that it will rest within one second.
+- [ ] Grabbing it again during a fade continues from the current opacity, without a jump.
+- [ ] Turning by arrow keys follows the same rule: a single press that ends within a second hides nothing, a held key does.
+- [ ] No name is seen through the globe. This counts for: slow and quick turns, gliding, zooming by wheel and buttons, and the fade itself: a name whose place goes behind the edge is gone in the next frame, not faded.
+- [ ] Zooming alone does not hide all names.
+- [ ] With reduced motion names disappear and appear without fading.
 
 #### R11: The name of a country appears only when it fits into the country.
-- At every zoom a country's name lies inside its borders, otherwise it is not shown. Zooming in makes it appear.
+- [ ] In the middle of the view the whole text of a country's name lies inside the borders or coasts of that country, at every zoom level from the whole globe to the closest, checked in steps of half a level, in English and Russian. Otherwise it is not shown. Zooming in makes it appear.
+- [ ] For a country of several parts, such as France or the USA, the part that carries the name counts.
+- [ ] A country whose name does not fit even at the closest level, such as Vatican City or the Maldives, is named from level 9 on, although the name is larger than the country.
+- [ ] Accepted: towards the edge of the globe, where countries are seen at an angle, a name may reach into a neighbour. It never reaches beyond the edge of the globe.
+- [ ] Names of continents are visible while the whole globe is in the window, and not closer. They do not overlap with names of countries.
+- [ ] Names of cities stay as they are.
 
 #### R12: The globe has the inertia of a heavy flywheel.
-- It speeds up and slows down gradually, like a ball of half a ton on a bearing. After a strong push it keeps turning and comes to rest softly.
-- At rest it draws nothing, as in R5. With reduced motion there is no gliding.
+- [ ] After a push the globe keeps turning in the direction of the push. Its speed only falls, without steps, and it comes to rest softly. After a strong push it turns for at least 3 seconds, and it always rests after at most 8 seconds.
+- [ ] Letting go after holding still for 100 ms or more leaves it at rest.
+- [ ] Grabbing a gliding globe brakes it, without a jump of the map.
+- [ ] Turning by arrow keys also starts and ends gradually. Zooming during a glide makes no jump.
+- [ ] Two variants of the grabbed globe can be compared through the address of the page: it follows the mouse directly and has weight only after letting go, or it follows with a delay, as if it had to be set in motion. The user tries both early in the sprint and chooses. Afterwards only the chosen one is left, with the times above adjusted to what the user liked.
+- [ ] At rest it draws no frames, as in R5. With reduced motion it follows the mouse directly and does not glide.
+- [ ] R5 still holds: at least 50 frames per second on average and no frame over 100 ms while it glides. The user measures it.
 
 #### R13: What the review of sprint 01 left over is done.
-- No false coast line along 180 degrees. A pass may use 50 requests. A silent station without values says when it last sent data. The guide describes the new panel.
+- [ ] No coast line that does not exist is drawn along 180 degrees, with and without tiles.
+- [ ] A pass may use up to 50 requests. Replaces "at most 40" in R2.
+- [ ] A station without values that has sent data before says when it last did. "No data yet" stays for a station that never has.
+- [ ] One command starts the site with the fake backend and saved map tiles, without any request to the live services. It is described in `docs/develop.md`.
+- [ ] `docs/use-the-globe.md` describes the panel, the names and the movement as they are after this phase.
 
-To settle with the user:
-- What the panel shows when the mouse leaves a station: the last station (proposed) or nothing. How long the mouse must rest on a station before the panel changes: about 100 ms proposed; this replaces "within 100 ms" in R4.
-- How a grabbed globe follows the mouse: with a noticeable delay (as a real flywheel would) or directly, with weight only after letting go. A delay may feel sluggish when aiming at a station, so both should be tried.
-- Names of continents, and of small countries that never fit.
-- Where the panel goes on a phone.
+Not in this phase: refreshing the data of an open page, choosing a station with the keyboard, colours of silent stations. They stay in phase 2.
 
 ### Phase 2: Filters, live updates and station history
 Goal: a person narrows the globe down to what interests them and sees how the weather at a station has changed. Rough outline:
