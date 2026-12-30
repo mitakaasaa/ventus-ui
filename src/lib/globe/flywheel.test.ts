@@ -1,0 +1,460 @@
+// The physics by their numbers, and the hand on a stand-in for the map with a clock of its own. The
+// real map is in tests/browser/flywheel.browser.ts.
+import { Point, type Handler, type HandlerResult, type Map as GlobeMap } from 'maplibre-gl';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+	brake,
+	FEEL,
+	glide,
+	glideFriction,
+	Hand,
+	startFlywheel,
+	stillBehind,
+	type Glide,
+	type Place
+} from './flywheel';
+import { globeRadius, LAST_LATITUDE } from './view';
+
+const RADIUS = 350;
+const radians = (degrees: number) => (degrees * Math.PI) / 180;
+
+/** The speed of the middle of the map and that of the globe around its axis, time after time. */
+function speeds({ at, duration }: Glide) {
+	const all: { middle: number; axis: number }[] = [];
+	// Short, because near a pole the length of a degree changes fast.
+	const step = 4;
+	for (let ms = step; ms <= duration + step; ms += step) {
+		const [from, to] = [at(ms - step), at(ms)];
+		const east = Math.abs(to.lng - from.lng);
+		const middle = Math.hypot(east * Math.cos(radians(to.lat)), to.lat - from.lat);
+		const toPixels = (radians(1) * RADIUS * 1000) / step;
+		all.push({ middle: middle * toPixels, axis: east * toPixels });
+	}
+	return all;
+}
+
+describe('friction', () => {
+	test('lets a speed fall without a step, a high one more, and to nothing in the end', () => {
+		for (const speed of [20, 200, 2_000, 20_000]) {
+			expect(glideFriction(speed, 0)).toBeCloseTo(speed);
+			// After a pause in between it is the same.
+			const after = glideFriction(speed, 300);
+			expect(glideFriction(after, 200)).toBeCloseTo(glideFriction(speed, 500));
+			expect(after).toBeLessThan(speed);
+			expect(glideFriction(speed, 8_000)).toBe(0);
+		}
+		expect(glideFriction(5_000, 500) / 5_000).toBeLessThan(glideFriction(500, 500) / 500);
+	});
+
+	test('a brake stops evenly within its time', () => {
+		const stop = brake(80);
+		expect([0, 40, 80, 200].map((ms) => stop(600, ms))).toEqual([600, 300, 0, 0]);
+	});
+
+	test('the grabbed globe comes nearer to the hand by the same part in the same time', () => {
+		expect(stillBehind(0, 120)).toBe(1);
+		expect(stillBehind(120, 120)).toBeCloseTo(1 / Math.E);
+		expect(stillBehind(200, 120)).toBeCloseTo(stillBehind(80, 120) * stillBehind(120, 120));
+		expect(stillBehind(0, 0)).toBe(0);
+	});
+});
+
+describe('a glide', () => {
+	const east = (speed: number, lat = 0) =>
+		glide({ lng: 0, lat }, { east: speed, north: 0 }, RADIUS, glideFriction);
+
+	test('is longer after a stronger push: 3 seconds or more after a strong one, 8 at most', () => {
+		const durations = [30, 100, 300, 1_500, 5_000, 1e6].map((speed) => east(speed).duration);
+		expect(durations).toEqual(durations.toSorted((a, b) => a - b));
+		expect(durations[1]).toBeLessThan(3_000);
+		expect(durations[3]).toBeGreaterThanOrEqual(3_000);
+		expect(durations[5]).toBeLessThanOrEqual(8_000);
+		// As the comment at the numbers says.
+		expect(durations[5]).toBeLessThan(FEEL.friction * Math.log(FEEL.fast / FEEL.slow) * 1.01);
+	});
+
+	test('begins with the speed of the push and goes in its direction', () => {
+		const path = glide({ lng: 0, lat: 0 }, { east: -300, north: 400 }, RADIUS, glideFriction);
+		expect(path.at(0)).toEqual({ lng: 0, lat: 0 });
+		const { east, north } = path.pushAt(0);
+		expect(Math.abs(east + 300)).toBeLessThan(3);
+		expect(Math.abs(north - 400)).toBeLessThan(4);
+	});
+
+	test('ends where it says, and does not go on', () => {
+		const path = east(700);
+		expect(path.at(path.duration + 5_000)).toEqual(path.at(path.duration));
+		expect(path.pushAt(path.duration)).toEqual({ east: 0, north: 0 });
+	});
+
+	test('is none after no push, or one that nobody would see', () => {
+		expect(east(0).duration).toBe(0);
+		expect(east(0.01).duration).toBe(0);
+	});
+
+	test.for([-85, -48, 0, 48, 80, 85.05, 88])(
+		'from latitude %f gets faster in no direction, and stops before the poles',
+		(lat) => {
+			for (const speed of [100, 1_500, 20_000]) {
+				for (let angle = 0; angle < 360; angle += 15) {
+					const push = {
+						east: speed * Math.cos(radians(angle)),
+						north: speed * Math.sin(radians(angle))
+					};
+					const path = glide({ lng: 175, lat }, push, RADIUS, glideFriction);
+					expect(path.duration).toBeLessThanOrEqual(8_000);
+
+					const all = speeds(path);
+					for (const [i, { middle, axis }] of all.entries()) {
+						const before = all[i - 1] ?? { middle: speed, axis: Infinity };
+						expect(middle).toBeLessThanOrEqual(before.middle * 1.001 + 0.01);
+						expect(axis).toBeLessThanOrEqual(before.axis * 1.001 + 0.01);
+					}
+					const end = path.at(path.duration);
+					const last = Math.abs(lat) > LAST_LATITUDE ? 90 : LAST_LATITUDE;
+					expect(Math.abs(end.lat)).toBeLessThanOrEqual(last + 1e-6);
+				}
+			}
+		}
+	);
+
+	test('towards a near pole it does not turn on around the pole', () => {
+		const start = { lng: 0, lat: 48 };
+		const end = (east: number, north: number) => {
+			const path = glide(start, { east, north }, RADIUS, glideFriction);
+			return path.at(path.duration);
+		};
+		expect(end(0, 1_500).lng).toBe(0);
+		expect(Math.abs(end(100, 1_500).lng)).toBeLessThan(20);
+		expect(Math.abs(end(1_060, 1_060).lng)).toBeLessThan(120);
+	});
+});
+
+describe('the speed of a hand', () => {
+	/** A hand that moves evenly to the right from time 0 on, with one event each 10 milliseconds. */
+	function moving(speed: number, ms: number): Hand {
+		const hand = new Hand(new Point(0, 0), 0);
+		for (let at = 10; at <= ms; at += 10) hand.moveTo(new Point((speed * at) / 1_000, 0), at);
+		return hand;
+	}
+
+	test('is that of its last movement', () => {
+		const hand = moving(1_000, 200);
+		expect(hand.speed(204).x).toBeCloseTo(1);
+		// It has turned back since then.
+		for (let at = 210; at <= 260; at += 10) hand.moveTo(new Point(200 - (at - 200) * 2, 0), at);
+		expect(hand.speed(262).x).toBeCloseTo(-2);
+	});
+
+	test('fades while it rests, and is nothing after 100 ms', () => {
+		const left = [220, 240, 260, 280, 300, 400].map((at) => moving(1_000, 200).speed(at).x);
+		expect(left[0]).toBeCloseTo(1);
+		expect(left).toEqual(left.toSorted((a, b) => b - a));
+		expect(left.slice(-2)).toEqual([0, 0]);
+	});
+
+	test('is nothing while it only trembles', () => {
+		const hand = moving(1_000, 200);
+		for (let at = 210; at <= 320; at += 10) hand.moveTo(new Point(200 + ((at / 10) % 3), 0), at);
+		expect(hand.speed(322).mag()).toBe(0);
+	});
+
+	test('is not endless after events at the same time', () => {
+		const hand = new Hand(new Point(0, 0), 5);
+		hand.moveTo(new Point(80, 0), 5);
+		expect(hand.speed(5).x).toBe(5);
+	});
+});
+
+/** A flat map whose clock and frames are moved by the test. */
+class FakeMap {
+	center = { lng: 0, lat: 0 };
+	readonly dragPan = { disable: vi.fn() };
+	readonly scrollZoom = { isActive: () => false };
+	readonly container = { clientHeight: 800, classList: { add: vi.fn() } };
+	readonly listeners = new Set<string>();
+	flywheel:
+		(Handler & { renderFrame(event: { timeStamp: number }): HandlerResult | void }) | undefined;
+	/** Whether the last answer of the flywheel asked for another frame. */
+	wantsFrame = false;
+
+	readonly _handlerManager = {
+		_add: (_name: string, handler: never) => (this.flywheel = handler),
+		_triggerRenderFrame: vi.fn()
+	};
+	readonly #pixels = radians(1) * globeRadius(2, 0);
+
+	getZoom = () => 2;
+	getCenter = () => this.center;
+	getContainer = () => this.container;
+	getCanvasContainer = () => this.container;
+	on(event: string) {
+		this.listeners.add(event);
+		return { unsubscribe: () => this.listeners.delete(event) };
+	}
+	project(place: Place | [number, number]): Point {
+		const [lng, lat] = Array.isArray(place) ? place : [place.lng, place.lat];
+		const { center } = this;
+		return new Point(
+			640 + (lng - center.lng) * this.#pixels,
+			400 - (lat - center.lat) * this.#pixels
+		);
+	}
+	unproject({ x, y }: Point): Place {
+		const { lng, lat } = this.center;
+		return { lng: lng + (x - 640) / this.#pixels, lat: lat - (y - 400) / this.#pixels };
+	}
+	calculateAnchoredCameraOptions(anchor: { anchorLocation: Place; anchorScreenPoint: Point }) {
+		const by = anchor.anchorScreenPoint.sub(this.project(anchor.anchorLocation));
+		return { center: this.unproject(new Point(640, 400).sub(by)) };
+	}
+
+	/** Takes an answer of the flywheel as MapLibre does. */
+	take(result: HandlerResult | void): void {
+		this.wantsFrame = result?.needsRenderFrame === true;
+		if (result?.panDelta) this.center = this.unproject(new Point(640, 400).sub(result.panDelta));
+	}
+}
+
+describe('a globe in the hand', () => {
+	beforeEach(() => vi.useFakeTimers({ now: 0 }));
+	afterEach(() => vi.useRealTimers());
+
+	function start({ heavy = false, reducedMotion = false } = {}) {
+		const map = new FakeMap();
+		const flywheel = startFlywheel(map as unknown as GlobeMap, {
+			heavy,
+			reducedMotion: () => reducedMotion
+		});
+		const handler = map.flywheel;
+		if (!handler) throw new Error('the map has no flywheel');
+		const event = (more: object = {}) =>
+			({
+				timeStamp: performance.now(),
+				preventDefault: vi.fn(),
+				button: 0,
+				buttons: 1,
+				...more
+			}) as never;
+		/** Draws frames for a time, as long as the flywheel wants some. Returns their number. */
+		const frames = (ms: number) => {
+			let drawn = 0;
+			for (const end = performance.now() + ms; performance.now() < end;) {
+				vi.advanceTimersByTime(16);
+				if (!map.wantsFrame) continue;
+				map.take(handler.renderFrame({ timeStamp: performance.now() }));
+				drawn++;
+			}
+			return drawn;
+		};
+		const press = (x = 500, more = {}) =>
+			map.take(handler.mousedown?.(event(more), new Point(x, 400)));
+		const move = (x: number, more = {}) =>
+			map.take(handler.mousemoveWindow?.(event(more), new Point(x, 400)));
+		const release = (more = {}) =>
+			map.take(handler.mouseupWindow?.(event({ buttons: 0, ...more }), new Point(0, 0)));
+		/** Presses and moves 160 pixels to the right in 160 ms. */
+		const pull = () => {
+			press();
+			for (let i = 1; i <= 10; i++) {
+				move(500 + 16 * i);
+				frames(16);
+			}
+		};
+		const touch = (name: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel', xs: number[]) => {
+			const points = xs.map((x) => new Point(x, 400));
+			map.take(handler[name]?.(event(), points, [] as never));
+		};
+		/** By how many pixels the globe has been turned to the right. */
+		const turned = () => map.project({ lng: 0, lat: 0 }).x - 640;
+		return { map, flywheel, handler, frames, press, move, release, pull, touch, turned };
+	}
+
+	test('follows the hand directly, and draws nothing while the hand rests', () => {
+		const { flywheel, handler, frames, pull, turned } = start();
+		pull();
+
+		expect(turned()).toBeCloseTo(160);
+		expect(frames(1_000)).toBeLessThanOrEqual(1);
+		expect(handler.isActive()).toBe(true);
+		expect([flywheel.held, flywheel.restsIn]).toEqual([true, 0]);
+	});
+
+	test('with a delay it follows, and catches up while the hand rests', () => {
+		const { handler, frames, pull, turned } = start({ heavy: true });
+		pull();
+		expect(turned()).toBeGreaterThan(30);
+		expect(turned()).toBeLessThan(100);
+
+		expect(frames(1_500)).toBeGreaterThan(20);
+		expect(turned()).toBeCloseTo(160);
+		expect(frames(1_000)).toBe(0);
+		expect(handler.isActive()).toBe(true);
+	});
+
+	test.for([false, true])('says how long it will still turn, heavy: %s', (heavy) => {
+		const { flywheel, handler, frames, pull, release, turned } = start({ heavy });
+		expect([flywheel.held, flywheel.restsIn]).toEqual([false, 0]);
+		pull();
+		release();
+		expect(flywheel.held).toBe(false);
+		const restsIn = flywheel.restsIn;
+		expect(restsIn).toBeGreaterThan(2_000);
+
+		frames(1_000);
+		expect(restsIn - flywheel.restsIn).toBeCloseTo(1_008, -1);
+		frames(flywheel.restsIn - 50);
+		const almost = turned();
+		expect(handler.isActive()).toBe(true);
+		frames(100);
+		expect(flywheel.restsIn).toBe(0);
+		expect(handler.isActive()).toBe(false);
+		expect(turned() - almost).toBeLessThan(1);
+		expect(frames(1_000)).toBe(0);
+	});
+
+	test('after a rest of 100 ms it is not pushed', () => {
+		const { flywheel, handler, frames, pull, release, turned } = start();
+		pull();
+		frames(100);
+		release();
+
+		expect(flywheel.restsIn).toBe(0);
+		expect(frames(200)).toBeLessThanOrEqual(1);
+		expect(handler.isActive()).toBe(false);
+		expect(turned()).toBeCloseTo(160);
+	});
+
+	test('that has not caught up yet stops within 100 ms after a rest, also far behind', () => {
+		const { flywheel, frames, press, move, release, turned } = start({ heavy: true });
+		press();
+		move(900);
+		frames(110);
+		const before = turned();
+		expect(before).toBeLessThan(300);
+		release();
+
+		expect(flywheel.restsIn).toBeGreaterThan(0);
+		expect(flywheel.restsIn).toBeLessThanOrEqual(100);
+		frames(112);
+		const after = turned();
+		expect(after).toBeGreaterThan(before);
+		expect(after).toBeLessThan(400);
+		expect(frames(1_000)).toBe(0);
+	});
+
+	test('stops at a press of any button, and stays with a hand that does not move', () => {
+		for (const button of [0, 2]) {
+			const { flywheel, handler, frames, press, pull, release, turned } = start();
+			pull();
+			release();
+			frames(300);
+			const before = turned();
+
+			press(700, { button });
+			expect([flywheel.held, flywheel.restsIn]).toEqual([button === 0, 0]);
+			frames(100);
+			release({ button });
+			frames(100);
+			expect(turned()).toBe(before);
+			expect(flywheel.held).toBe(false);
+			expect(handler.isActive()).toBe(false);
+		}
+	});
+
+	test('a press that trembles is no turn', () => {
+		const { handler, frames, press, move, release, turned } = start();
+		press();
+		move(502);
+		expect(handler.isActive()).toBe(false);
+		release();
+		frames(100);
+		expect(turned()).toBe(0);
+	});
+
+	test.for([false, true])('does not move by itself with reduced motion, heavy: %s', (heavy) => {
+		const { flywheel, frames, pull, release, turned } = start({ heavy, reducedMotion: true });
+		pull();
+		expect(turned()).toBeCloseTo(160);
+		release();
+
+		expect(flywheel.restsIn).toBe(0);
+		expect(frames(500)).toBeLessThanOrEqual(1);
+		expect(turned()).toBeCloseTo(160);
+	});
+
+	test('is let go without a push when the hand is lost', () => {
+		const lost = {
+			'the window loses the focus': ({ handler }) => handler.reset(),
+			'a move without a button': ({ move }) => move(700, { buttons: 0 }),
+			'the system takes the finger': ({ touch }) => touch('touchcancel', [])
+		} satisfies Record<string, (one: ReturnType<typeof start>) => void>;
+		for (const [name, lose] of Object.entries(lost)) {
+			const one = start();
+			one.pull();
+			lose(one);
+			expect([one.flywheel.held, one.flywheel.restsIn], name).toEqual([false, 0]);
+			one.frames(100);
+			expect(one.handler.isActive(), name).toBe(false);
+			expect(one.turned(), name).toBeCloseTo(160);
+		}
+	});
+
+	test('goes on gliding when the window loses the focus', () => {
+		const { flywheel, handler, pull, release } = start();
+		pull();
+		release();
+		handler.reset();
+		expect(flywheel.restsIn).toBeGreaterThan(2_000);
+	});
+
+	test('does not jump when a finger comes or goes, and is pushed by the last one', () => {
+		const { flywheel, frames, touch, turned } = start();
+		touch('touchstart', [500]);
+		touch('touchmove', [520]);
+		frames(16);
+		expect(turned()).toBeCloseTo(20);
+
+		touch('touchstart', [520, 800]);
+		frames(16);
+		expect(turned()).toBeCloseTo(20);
+		touch('touchmove', [530, 810]);
+		frames(16);
+		expect(turned()).toBeCloseTo(30);
+
+		touch('touchend', [530]);
+		frames(16);
+		expect(turned()).toBeCloseTo(30);
+		for (let x = 540; x <= 600; x += 10) {
+			touch('touchmove', [x]);
+			frames(16);
+		}
+		expect(turned()).toBeCloseTo(100);
+		touch('touchend', []);
+		expect(flywheel.held).toBe(false);
+		expect(flywheel.restsIn).toBeGreaterThan(1_000);
+	});
+
+	test('a pinch does not push it', () => {
+		const { flywheel, frames, touch } = start();
+		touch('touchstart', [500, 700]);
+		for (let x = 510; x <= 600; x += 10) {
+			touch('touchmove', [x, x + 200]);
+			frames(16);
+		}
+		touch('touchend', []);
+		expect(flywheel.restsIn).toBe(0);
+	});
+
+	test('a stopped flywheel is at rest and no longer listens', () => {
+		const { map, flywheel, handler, pull, release } = start();
+		expect(map.listeners.size).toBeGreaterThan(0);
+		pull();
+		release();
+		flywheel.stop();
+
+		expect(map.listeners.size).toBe(0);
+		expect([flywheel.held, flywheel.restsIn]).toEqual([false, 0]);
+		expect([handler.isActive(), handler.isEnabled()]).toEqual([false, false]);
+	});
+});

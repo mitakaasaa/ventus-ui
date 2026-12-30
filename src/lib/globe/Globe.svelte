@@ -8,6 +8,7 @@
 	import { asset } from '$app/paths';
 	import { getLanguage } from '../i18n';
 	import { fontFaces, readToken } from '../theme';
+	import { startFlywheel, type Flywheel } from './flywheel';
 	import { globeTexts } from './messages';
 	import {
 		globeStyle,
@@ -142,6 +143,7 @@
 		let gone = false;
 		let created: GlobeMap | undefined;
 		let stopWatching: (() => void) | undefined;
+		let flywheel: Flywheel | undefined;
 
 		async function start(): Promise<void> {
 			if (!hasWebGl2()) {
@@ -152,6 +154,11 @@
 			if (gone) return;
 			const colours = readColours();
 			const globe = (created = createMap(maplibre, colours));
+			flywheel = startFlywheel(globe, {
+				// With `?grab=heavy` in the address, until one of the two is chosen.
+				heavy: new URLSearchParams(location.search).get('grab') === 'heavy',
+				reducedMotion: () => prefersReducedMotion.current
+			});
 			// Before the first frame, so that all of them are counted.
 			if (Display) debug = { Display, map: globe };
 			globe.on('move', () => noteZoomLimits(globe));
@@ -182,6 +189,7 @@
 		return () => {
 			gone = true;
 			stopWatching?.();
+			flywheel?.stop();
 			created?.remove();
 			delete window.__ventusMap;
 		};

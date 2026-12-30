@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { firstZoom, lowestZoom } from './view';
+import { firstZoom, globeRadius, horizonAngle, lowestZoom } from './view';
 
 // That the globe really fits, and stops at its lowest level, is tested in the browser.
 test('a window of double size shows the globe one level larger', () => {
@@ -16,4 +16,20 @@ test('the lowest level sinks with the distance from the equator, but not without
 	expect(lowestZoom(1, 60)).toBeCloseTo(0);
 	expect(lowestZoom(1, -60)).toBeCloseTo(0);
 	expect(lowestZoom(0, 90)).toBe(lowestZoom(0, 86));
+});
+
+test('the globe has the same size at a lower level further from the equator', () => {
+	// At level 0 the equator is as long as the world is wide: 512 pixels.
+	expect(globeRadius(0, 0)).toBeCloseTo(512 / (2 * Math.PI));
+	expect(globeRadius(3, 0)).toBeCloseTo(8 * globeRadius(0, 0));
+	expect(globeRadius(lowestZoom(3, 60), 60)).toBeCloseTo(globeRadius(3, 0));
+});
+
+test('less of a larger globe is in sight, and never half of it', () => {
+	const degrees = (radius: number) => (horizonAngle(radius, 800) * 180) / Math.PI;
+	expect(degrees(1)).toBeGreaterThan(87);
+	expect(degrees(1)).toBeLessThan(90);
+	// Seen from as high above the ground as its radius, the horizon is 60 degrees away.
+	expect(degrees(400 / Math.tan((36.87 * Math.PI) / 360))).toBeCloseTo(60);
+	expect(degrees(100_000)).toBeLessThan(10);
 });

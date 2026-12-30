@@ -7,6 +7,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, onTestFinished, test, vi, type MockInstance } from 'vitest';
 import { Language, languageContext, type Lang } from '../i18n';
 import { tokenNames } from '../theme';
+import { startFlywheel } from './flywheel';
 import Globe from './Globe.svelte';
 
 class FakeMap {
@@ -53,6 +54,7 @@ class FakeMap {
 }
 
 vi.mock('maplibre-gl', () => ({ Map: FakeMap, setWorkerUrl: vi.fn() }));
+vi.mock('./flywheel', () => ({ startFlywheel: vi.fn(() => ({ stop: vi.fn() })) }));
 vi.mock('$app/env/public', () => ({ PUBLIC_TILES_URL: 'https://tiles.test/planet' }));
 
 let webGl: MockInstance<HTMLCanvasElement['getContext']>;
@@ -66,6 +68,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	FakeMap.created.length = 0;
+	vi.mocked(startFlywheel).mockClear();
 	FakeMap.failure = undefined;
 	delete window.__ventusTest;
 	vi.unstubAllGlobals();
@@ -135,6 +138,34 @@ test('leaving removes the map, also before its style is loaded', async () => {
 
 	expect(map.remove).toHaveBeenCalledOnce();
 	expect(onready).not.toHaveBeenCalled();
+});
+
+test.for([
+	['', false],
+	['?debug', false],
+	['?debug&grab=direct', false],
+	['?debug&grab=heavy', true]
+] as const)('with the address "%s" the grabbed globe is heavy: %s', async ([search, heavy]) => {
+	history.replaceState(null, '', `/globe${search}`);
+	onTestFinished(() => history.replaceState(null, '', '/'));
+	open();
+	const map = await createdMap();
+
+	expect(startFlywheel).toHaveBeenCalledExactlyOnceWith(map, {
+		heavy,
+		reducedMotion: expect.any(Function)
+	});
+});
+
+test('leaving stops the flywheel before the map is gone', async () => {
+	const { unmount } = open();
+	const map = await createdMap();
+	const flywheel = vi.mocked(startFlywheel).mock.results[0]?.value as { stop: MockInstance };
+
+	unmount();
+
+	expect(flywheel.stop).toHaveBeenCalledOnce();
+	expect(flywheel.stop).toHaveBeenCalledBefore(map.remove);
 });
 
 test('leaving while the library is loading creates no map', async () => {
