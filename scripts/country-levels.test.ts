@@ -4,21 +4,25 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, test } from 'vitest';
+import type { CountryName } from '../src/lib/globe/moved-names.ts';
+import { TILES_MAX_ZOOM } from '../src/lib/globe/style.ts';
 import { lowestZoom } from '../src/lib/globe/view.ts';
 import {
-	countryLevels,
+	bestPlace,
+	fileOf,
 	HIGHEST_LEVEL,
 	LEVELS_FILE,
 	levelsToCheck,
 	lowestFittingLevel,
 	marginAt,
 	measureText,
+	placeAllNames,
+	placeName,
 	readAreas,
 	readPoints,
 	type Area,
 	type Box,
 	type Corner,
-	type Level,
 	type NamedPoint
 } from './country-levels.ts';
 
@@ -26,19 +30,25 @@ const FIXTURES = join(import.meta.dirname, '../tests/fixtures');
 const LANGUAGES = ['en', 'ru'] as const;
 
 const file = readFileSync(LEVELS_FILE, 'utf8');
-const levels: Record<string, Record<(typeof LANGUAGES)[number], Level>> = JSON.parse(file);
+const levels: Record<string, CountryName> = JSON.parse(file);
 const [points, areas] = await Promise.all([readPoints(), readAreas()]);
 
-/** Every name with its country, its level and, if its point is on land, its area. */
-const names = Object.entries(points).flatMap(([code, point]) =>
-	LANGUAGES.map((lang) => ({
+/** Every name with its country, its level, its place and, if that is on land, the part with it. */
+const names = Object.entries(points).flatMap(([code, given]) => {
+	const { moved } = levels[code] ?? {};
+	const point: NamedPoint = moved ? { ...given, ...moved, level: TILES_MAX_ZOOM } : given;
+	const parts = areas[code] ?? [];
+	const area = parts.find((part) => isInside([point.lng, point.lat], edgesOf(part)));
+	return LANGUAGES.map((lang) => ({
 		label: `${code} ${lang}`,
 		name: point[`name:${lang}`],
 		level: levels[code]?.[lang] ?? null,
+		isMoved: moved !== undefined,
 		point,
-		area: areas[code]
-	}))
-);
+		parts,
+		area
+	}));
+});
 
 // --- The saved tiles ---
 
@@ -180,7 +190,7 @@ function textWithMargin(name: string, level: number, point: NamedPoint, area: Ar
 // --- The file ---
 
 describe('the saved points', () => {
-	test('are those of all countries that the saved tiles name, with the same names', () => {
+	test('are those of all countries that the saved tiles name, with the same names and ranks', () => {
 		expect(savedCountries.length).toBeGreaterThan(500);
 		const wrong = savedCountries.filter(({ z, properties, at: [lng, lat] }) => {
 			const point = points[String(properties.iso_a2)];
@@ -191,6 +201,7 @@ describe('the saved points', () => {
 			return (
 				point['name:en'] !== properties['name:en'] ||
 				point['name:ru'] !== properties['name:ru'] ||
+				point.rank !== properties.rank ||
 				Math.abs(turned - 180) > step + 0.0001 ||
 				Math.abs(lat - point.lat) > step + 0.0001
 			);
@@ -199,19 +210,22 @@ describe('the saved points', () => {
 		expect(wrong).toEqual([]);
 	});
 
-	test('lie in the saved area of their country', () => {
-		const outside = Object.entries(areas).filter(([code, area]) => {
-			const point = points[code];
-			return !point || !isInside([point.lng, point.lat], edgesOf(area));
-		});
+	test('lie in their country, except those of 27 countries, whose points are in the sea', () => {
+		const outside = Object.entries(points).filter(
+			([code, { lng, lat }]) =>
+				!(areas[code] ?? []).some((part) => isInside([lng, lat], edgesOf(part)))
+		);
 
-		expect(outside.map(([code]) => code)).toEqual([]);
+		expect(outside.map(([code]) => code)).toEqual(
+			'AG CK CV DK FJ FM GS ID IO KI KN KY MC MH MV PH PW SB ST TC TK TO TV VC VG VU WS'.split(' ')
+		);
 	});
 });
 
 describe('country-levels.json', () => {
-	test('is what the script writes from the saved countries', { timeout: 30_000 }, async () => {
-		expect(await countryLevels()).toBe(file);
+	// The search for the best places takes about 10 seconds, on a busy computer much longer.
+	test('is what the script writes from the saved countries', { timeout: 120_000 }, async () => {
+		expect(fileOf(await placeAllNames())).toBe(file);
 	});
 
 	test('has all countries in both languages, sorted, on at most 15 kB', () => {
@@ -219,11 +233,21 @@ describe('country-levels.json', () => {
 
 		expect(codes).toEqual(Object.keys(points).toSorted());
 		for (const [code, entry] of Object.entries(levels)) {
-			expect(Object.keys(entry), code).toEqual(['en', 'ru']);
-			for (const level of Object.values(entry)) {
+			const { moved, ...ofLanguages } = entry;
+			expect(Object.keys(ofLanguages), code).toEqual(['en', 'ru']);
+			for (const level of Object.values(ofLanguages)) {
 				if (level === null) continue;
 				expect(Number.isInteger(level) && level >= 0 && level <= HIGHEST_LEVEL, code).toBe(true);
 			}
+			if (!moved) continue;
+			const { rank, 'name:en': en, 'name:ru': ru } = points[code] ?? {};
+			expect(moved, code).toEqual({
+				lng: expect.any(Number),
+				lat: expect.any(Number),
+				rank,
+				'name:en': en,
+				'name:ru': ru
+			});
 		}
 		expect(Buffer.byteLength(file)).toBeLessThanOrEqual(15_000);
 	});
@@ -236,9 +260,13 @@ describe('country-levels.json', () => {
 		expect(Object.keys(levels)).toEqual(expect.arrayContaining(states.split(' ')));
 	});
 
-	test('never names Vatican City and the Maldives, but the largest countries from afar', () => {
+	test('never names Vatican City, and the Maldives only at the closest level', () => {
 		expect(levels.VA).toEqual({ en: null, ru: null });
-		expect(levels.MV).toEqual({ en: null, ru: null });
+		// On Malé. At the point of the tiles, in the sea, the name fits at no level.
+		expect(levels.MV).toMatchObject({ en: HIGHEST_LEVEL, ru: HIGHEST_LEVEL });
+	});
+
+	test('names the largest countries from afar', () => {
 		for (const code of ['RU', 'CA', 'BR', 'AU']) {
 			for (const lang of LANGUAGES) {
 				expect(levels[code]?.[lang] ?? Infinity, `${code} ${lang}`).toBeLessThanOrEqual(2);
@@ -246,11 +274,26 @@ describe('country-levels.json', () => {
 		}
 	});
 
-	test('names no country whose point lies in the sea', () => {
-		const inTheSea = names.filter(({ area }) => !area);
+	// These had no level or a late one, because the tiles have their points in the sea or at a coast.
+	test('names large countries early, wherever their point is', () => {
+		const countries = 'ID PH DK GB CU AE HR CL VN MZ JO'.split(' ');
 
-		expect(inTheSea.length).toBeGreaterThan(0);
-		expect(inTheSea.filter(({ level }) => level !== null)).toEqual([]);
+		for (const code of countries) {
+			expect(levels[code]?.moved, code).toBeDefined();
+			for (const lang of LANGUAGES) {
+				expect(levels[code]?.[lang] ?? Infinity, `${code} ${lang}`).toBeLessThanOrEqual(6);
+			}
+		}
+	});
+
+	test('has a level for all countries but three, and all names with a level on land', () => {
+		const without = names.filter(({ level }) => level === null);
+		const atSea = names.filter(({ area, level }) => !area && level !== null);
+
+		expect(without.map(({ label }) => label)).toEqual(
+			['IO', 'TK', 'VA'].flatMap((code) => [`${code} en`, `${code} ru`])
+		);
+		expect(atSea).toEqual([]);
 	});
 
 	test(
@@ -348,11 +391,264 @@ describe('country-levels.json', () => {
 	});
 });
 
+// --- The best place, looked for the other way round than in the script: on a flat map, everywhere ---
+
+/**
+ * Whether a text fits anywhere in a part of a country, with so much room around it, on a flat map with
+ * a grid of one pixel.
+ */
+function fitsOnFlatMap(
+	name: string,
+	level: number,
+	part: Area,
+	roomAt: (latitude: number) => number
+): boolean {
+	const size = 512 * 2 ** level;
+	const flat = part.rings.map((ring) =>
+		ring.map(([lng, lat]) => {
+			const down = 0.5 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / (2 * Math.PI);
+			return { x: ((lng + 180) / 360) * size, y: down * size };
+		})
+	);
+	const corners = flat.flat();
+	const [left, right, top, bottom] = [
+		corners.reduce((least, { x }) => Math.min(least, x), Infinity),
+		corners.reduce((most, { x }) => Math.max(most, x), -Infinity),
+		corners.reduce((least, { y }) => Math.min(least, y), Infinity),
+		corners.reduce((most, { y }) => Math.max(most, y), -Infinity)
+	];
+	const text = measureText(name, level);
+	if (right - left < text.right - text.left || bottom - top < text.bottom - text.top) return false;
+
+	const [columns, rows] = [Math.ceil(right - left) + 1, Math.ceil(bottom - top) + 1];
+	/** How many places of the grid above and to the left of a place are not in the country. */
+	const outside = new Uint32Array((columns + 1) * (rows + 1));
+	for (let row = 0; row < rows; row++) {
+		const y = top + row;
+		const crossings = flat
+			.flatMap((ring) =>
+				ring.slice(1).flatMap((to, i) => {
+					const from = ring[i] ?? to;
+					if (from.y > y === to.y > y) return [];
+					return [from.x + ((to.x - from.x) * (y - from.y)) / (to.y - from.y) - left];
+				})
+			)
+			.toSorted((a, b) => a - b);
+		let [passed, inRow] = [0, 0];
+		for (let column = 0; column < columns; column++) {
+			while ((crossings[passed] ?? Infinity) < column) passed++;
+			if (passed % 2 === 0) inRow++;
+			const at = (row + 1) * (columns + 1) + column + 1;
+			outside[at] = inRow + (outside[at - columns - 1] ?? 0);
+		}
+	}
+	const countIn = (west: number, east: number, north: number, south: number) => {
+		const upTo = (column: number, row: number) => outside[row * (columns + 1) + column] ?? NaN;
+		return upTo(east, south) - upTo(west, south) - upTo(east, north) + upTo(west, north);
+	};
+
+	for (let row = 0; row < rows; row++) {
+		const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (top + row)) / size))) * 180) / Math.PI;
+		const room = roomAt(lat);
+		const [north, south] = [Math.ceil(row + text.top - room), Math.floor(row + text.bottom + room)];
+		if (north < 0 || south >= rows) continue;
+		for (let column = 0; column < columns; column++) {
+			const west = Math.ceil(column + text.left - room);
+			const east = Math.floor(column + text.right + room);
+			if (west < 0 || east >= columns) continue;
+			if (countIn(west, east + 1, north, south + 1) === 0) return true;
+		}
+	}
+	return false;
+}
+
+describe('the places in country-levels.json', () => {
+	// One level lower for a moved name, two for one that stays: it may be one level later than possible.
+	// A pixel more than needed, because the grid and the flat map are not exact.
+	test(
+		'are left only by names that would come more than one level later there, for the best one',
+		{
+			timeout: 60_000
+		},
+		() => {
+			const better = names.filter(({ name, level, isMoved, parts }) => {
+				const lower = Number(level) - (isMoved ? 1 : 2);
+				if (level === null || lower < 0) return false;
+				return parts.some((part) =>
+					fitsOnFlatMap(
+						name,
+						lower,
+						part,
+						(lat) => 1 + marginAt(lower, { lat, level: TILES_MAX_ZOOM }, part)
+					)
+				);
+			});
+			const needless = Object.entries(levels).filter(([code, { moved, ...levelsThere }]) => {
+				const point = points[code];
+				if (!moved || !point) return false;
+				const part = areas[code]?.find((one) => isInside([point.lng, point.lat], edgesOf(one)));
+				return LANGUAGES.every((lang) => {
+					const given = part && lowestFittingLevel(point[`name:${lang}`], point, part);
+					return (given ?? Infinity) <= Number(levelsThere[lang]) + 1;
+				});
+			});
+
+			expect(better.map(({ label }) => label)).toEqual([]);
+			expect(needless.map(([code]) => code)).toEqual([]);
+		}
+	);
+
+	test('are missing only for names that are larger than every part of their country', () => {
+		const nameless = names.filter(({ level }) => level === null);
+		const wrong = nameless.filter(({ name, parts }) =>
+			parts.some((part) => fitsOnFlatMap(name, HIGHEST_LEVEL, part, () => 0))
+		);
+
+		expect(nameless.length).toBeGreaterThan(0);
+		expect(wrong.map(({ label }) => label)).toEqual([]);
+	});
+});
+
+describe('the place of a name', () => {
+	const EN = 'Land';
+	const RU = 'Страна';
+	const pointAt = (lng: number, lat: number, en = EN, ru = RU): NamedPoint => ({
+		lng,
+		lat,
+		level: 10,
+		rank: 3,
+		'name:en': en,
+		'name:ru': ru
+	});
+	/** An island around a place at the equator, in degrees. */
+	const island = (lng: number, width: number, height: number): Area => {
+		const [west, east, south, north] = [lng - width / 2, lng + width / 2, -height / 2, height / 2];
+		const ring: Corner[] = [
+			[west, south],
+			[east, south],
+			[east, north],
+			[west, north],
+			[west, south]
+		];
+		return { island: true, rings: [ring] };
+	};
+
+	test('stays if the name comes one level later there than at the best place', () => {
+		const country = island(20, 8, 4);
+		const point = pointAt(20, 1.2);
+		const best = lowestFittingLevel(EN, pointAt(20, 0), country);
+		expect(lowestFittingLevel(EN, point, country)).toBe(Number(best) + 1);
+
+		const { moved, en } = placeName(point, [country]);
+
+		expect(moved).toBeUndefined();
+		expect(en).toBe(Number(best) + 1);
+	});
+
+	test('changes if the name comes two levels later there, to where there is the most room', () => {
+		const country = island(20, 8, 4);
+		const point = pointAt(20, 1.6);
+		const best = lowestFittingLevel(EN, pointAt(20, 0), country);
+		expect(lowestFittingLevel(EN, point, country)).toBe(Number(best) + 2);
+
+		const { moved, en } = placeName(point, [country]);
+
+		expect(en).toBe(best);
+		// In the middle, but for the letters, which do not lie exactly around their point.
+		expect(Math.abs(moved?.lat ?? NaN)).toBeLessThan(0.3);
+		expect(moved).toMatchObject({ rank: 3, 'name:en': EN, 'name:ru': RU });
+	});
+
+	test('is on land if the tiles have it in the sea', () => {
+		const country = island(20, 8, 4);
+
+		const { moved, en, ru } = placeName(pointAt(40, 0), [country]);
+
+		expect(isInside([moved?.lng ?? NaN, moved?.lat ?? NaN], edgesOf(country))).toBe(true);
+		expect([en, ru]).not.toContain(null);
+	});
+
+	test('is in the largest of the parts where the name fits at the lowest level', () => {
+		const [long, large, small] = [island(0, 30, 0.2), island(40, 2.2, 2.2), island(60, 2, 2)];
+		expect(lowestFittingLevel(EN, pointAt(40, 0), large)).toBe(
+			lowestFittingLevel(EN, pointAt(60, 0), small)
+		);
+
+		const { moved } = placeName(pointAt(-90, 0), [long, large, small]);
+
+		// Not in the long one, which is larger, but so narrow that the name fits much later.
+		expect(moved?.lng).toBeCloseTo(40, 0);
+	});
+
+	test('is the same for both languages, the best one for English if one has to come later', () => {
+		// Two short lines and a long one.
+		const [en, ru] = ['United Kingdom', 'Великобритания'];
+		const level = 5;
+		/** An island on which this text just fits at this level. */
+		const madeFor = (lng: number, name: string) => {
+			const { left, top, right, bottom } = measureText(name, level);
+			const degrees = 360 / 512 / 2 ** level;
+			return island(lng, (right - left + 8) * degrees, (bottom - top + 8) * degrees);
+		};
+		const parts = [madeFor(20, en), madeFor(40, ru)];
+		const point = pointAt(-90, 0, en, ru);
+		expect(placeName(point, parts.slice(0, 1))).toMatchObject({ en: level, ru: level + 1 });
+		expect(placeName(point, parts.slice(1)).ru).toBe(level);
+
+		const name = placeName(point, parts);
+
+		expect(name.moved?.lng).toBeCloseTo(20, 0);
+		expect(name.en).toBe(level);
+		expect(name.ru).toBe(level + 1);
+	});
+
+	test('is chosen for the language that fits, if the other one does nowhere', () => {
+		const { moved, en, ru } = placeName(pointAt(-90, 0, 'I', 'Соломоновы Острова'), [
+			island(20, 0.006, 0.006)
+		]);
+
+		expect(moved?.lng).toBeCloseTo(20, 2);
+		expect([en, ru]).toEqual([HIGHEST_LEVEL, null]);
+	});
+
+	test('is also found if there is no room for the margin, which gives the closest level', () => {
+		const { left, right } = measureText(EN, HIGHEST_LEVEL);
+		const width = ((right - left + 4) * 360) / 512 / 2 ** HIGHEST_LEVEL;
+
+		const { moved, en } = placeName(pointAt(-90, 0, EN, EN), [island(20, width, width)]);
+
+		expect(moved?.lng).toBeCloseTo(20, 2);
+		expect(en).toBe(HIGHEST_LEVEL);
+	});
+
+	test('is not looked for in vain: a name that is too large everywhere stays without a level', () => {
+		const tiny = [island(20, 0.001, 0.001), island(30, 0.0005, 0.0005)];
+
+		expect(bestPlace(pointAt(20, 0), tiny)).toBeUndefined();
+		expect(placeName(pointAt(20, 0), tiny)).toEqual({ en: null, ru: null });
+		expect(placeName(pointAt(20, 0), [])).toEqual({ en: null, ru: null });
+	});
+
+	test('is not in a hole or beyond the edge of a curved country', () => {
+		const ring = (radius: number): Corner[] =>
+			Array.from({ length: 61 }, (_, i) => {
+				const turn = (i * 2 * Math.PI) / 60;
+				return [20 + radius * Math.cos(turn), radius * Math.sin(turn)];
+			});
+		const country: Area = { island: true, rings: [ring(8), ring(4)] };
+
+		const place = bestPlace(pointAt(-90, 0), [country]);
+
+		expect(place && isInside(place, edgesOf(country))).toBe(true);
+	});
+});
+
 describe('the lowest level', () => {
 	const at = (lat: number): NamedPoint => ({
 		lng: 20,
 		lat,
 		level: 10,
+		rank: 1,
 		'name:en': 'Land',
 		'name:ru': 'Страна'
 	});

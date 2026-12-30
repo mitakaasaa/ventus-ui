@@ -255,7 +255,7 @@ test('from afar there are borders, countries and continents, and cities after zo
 
 	const afar = await shownNames(page);
 	expect(afar.continent).toEqual(expect.arrayContaining(['Europe', 'Africa']));
-	expect(afar.country).toEqual(expect.arrayContaining(['Spain', 'Italy']));
+	expect(afar.country).toEqual(expect.arrayContaining(['Spain', 'France']));
 	expect(afar.city).toBeUndefined();
 	const borders = await page.evaluate(
 		() => window.__ventusMap?.queryRenderedFeatures({ layers: ['borders', 'border-glow'] }).length
@@ -265,6 +265,7 @@ test('from afar there are borders, countries and continents, and cities after zo
 	await jump(page, [10, 49], 3.5);
 	const near = await shownNames(page);
 	expect(near.city).toEqual(expect.arrayContaining(['Paris', 'Moscow']));
+	expect(near.country).toEqual(expect.arrayContaining(['France', 'Italy']));
 	expect(near.continent).toBeUndefined();
 });
 
@@ -276,7 +277,7 @@ test('the switch changes names and accessible names, and keeps the map with its 
 		page.$$eval('.globe :is(canvas, button)', (all) => all.map((element) => element.ariaLabel));
 	const russian = await shownNames(page);
 	expect(russian.continent).toContain('Европа');
-	expect(russian.country).toEqual(expect.arrayContaining(['Испания', 'Италия']));
+	expect(russian.country).toEqual(expect.arrayContaining(['Испания', 'Франция']));
 	expect(await accessibleNames()).toEqual([
 		expect.stringMatching(/^Глобус\. /),
 		'Приблизить',
@@ -298,8 +299,8 @@ test('the switch changes names and accessible names, and keeps the map with its 
 
 	const english = await shownNames(page);
 	expect(english.continent).toContain('Europe');
-	expect(english.country).toEqual(expect.arrayContaining(['Spain', 'Italy']));
-	expect(english.country).not.toContain('Италия');
+	expect(english.country).toEqual(expect.arrayContaining(['Spain', 'France']));
+	expect(english.country).not.toContain('Франция');
 	expect(await accessibleNames()).toEqual([
 		expect.stringMatching(/^Globe\. /),
 		'Zoom in',

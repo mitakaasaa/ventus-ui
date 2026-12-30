@@ -53,7 +53,12 @@ class FakeMap {
 	}
 }
 
-vi.mock('maplibre-gl', () => ({ Map: FakeMap, setWorkerUrl: vi.fn() }));
+vi.mock('maplibre-gl', () => ({
+	Map: FakeMap,
+	setWorkerUrl: vi.fn(),
+	addProtocol: vi.fn(),
+	AJAXError: Error
+}));
 vi.mock('./flywheel', () => ({ startFlywheel: vi.fn(() => ({ stop: vi.fn() })) }));
 vi.mock('$app/env/public', () => ({ PUBLIC_TILES_URL: 'https://tiles.test/planet' }));
 

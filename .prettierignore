@@ -5,4 +5,5 @@ bun.lock
 .claude/
 CLAUDE.md
 static/globe/outlines.json
+src/lib/globe/country-levels.json
 tests/fixtures/
