@@ -210,14 +210,14 @@ describe('429', () => {
 		expect(network.stations).toHaveLength(2);
 	});
 
-	test('again and again ends the pass after 40 requests', async () => {
+	test('again and again ends the pass after 50 requests', async () => {
 		const { options, paths, waits } = backend(() => tooMany('1'));
 
 		await expect(readNetwork(options)).rejects.toThrow(
-			'GET /v1/sources: the pass would need more than 40 requests'
+			'GET /v1/sources: the pass would need more than 50 requests'
 		);
-		expect(paths).toHaveLength(40);
-		expect(waits).toHaveLength(39);
+		expect(paths).toHaveLength(50);
+		expect(waits).toHaveLength(49);
 	});
 });
 
@@ -231,14 +231,14 @@ function pagesOfStations(pages: number): Answer {
 	};
 }
 
-test('a pass of exactly 40 requests succeeds, one that needs 41 fails', async () => {
-	const fits = backend(pagesOfStations(38));
+test('a pass of exactly 50 requests succeeds, one that needs 51 fails', async () => {
+	const fits = backend(pagesOfStations(48));
 	await readNetwork(fits.options);
-	expect(fits.paths).toHaveLength(40);
+	expect(fits.paths).toHaveLength(50);
 
-	const tooLong = backend(pagesOfStations(39));
-	await expect(readNetwork(tooLong.options)).rejects.toThrow('more than 40 requests');
-	expect(tooLong.paths).toHaveLength(40);
+	const tooLong = backend(pagesOfStations(49));
+	await expect(readNetwork(tooLong.options)).rejects.toThrow('more than 50 requests');
+	expect(tooLong.paths).toHaveLength(50);
 });
 
 test('a cursor that does not move on ends the pass', async () => {

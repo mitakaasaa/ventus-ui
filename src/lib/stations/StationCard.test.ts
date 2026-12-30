@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/svelte';
+import { cleanup, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Language, languageContext, type Lang } from '../i18n';
@@ -133,6 +133,35 @@ test.each<[Lang, string, string]>([
 		expect(container.querySelector('time')).toBeNull();
 	}
 );
+
+test.each<[Lang, string, string]>([
+	['en', 'No values now. Last data 3 days ago', 'Dec 26, 2026, 10:00 AM GMT+1'],
+	['ru', 'Сейчас значений нет. Последние данные 3 дня назад', '26 дек. 2026 г., 10:00 GMT+1']
+])(
+	'a station without measurements that has sent data before says when it last did (%s)',
+	(lang, text, date) => {
+		const { container } = open(
+			[{ ...bare, status: 'silent', last_observed_at: '2026-12-26T09:00:00Z' }],
+			lang
+		);
+
+		expect(cardText(container)).toContain(`${text} ${date}`);
+		const time = container.querySelector('time');
+		expect(time?.dateTime).toBe('2026-12-26T09:00:00Z');
+		expect(plain(time?.textContent)).toBe(date);
+		expect(screen.queryByText(/No data yet|Данных пока нет/)).toBeNull();
+		expect(shownMeasurements()).toEqual([]);
+	}
+);
+
+test('a station with measurements looks the same when it says when it last sent data', () => {
+	const without = open([full]).container.innerHTML;
+	cleanup();
+
+	const { container } = open([{ ...full, last_observed_at: '2026-12-29T11:55:00Z' }]);
+
+	expect(container.innerHTML).toBe(without);
+});
 
 test.each([
 	['ok', 'Working', 'Работает'],

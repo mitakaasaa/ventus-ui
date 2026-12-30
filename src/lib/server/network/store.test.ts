@@ -99,7 +99,7 @@ test('the saved network is complete and at most 1 MB compressed', async () => {
 	expect(answer?.gzip.length).toBeLessThanOrEqual(1_000_000);
 	expect(gunzipSync(answer?.gzip ?? '').equals(answer?.json ?? Buffer.of())).toBe(true);
 	expect(networkIn(answer)?.stations).toHaveLength(18_720);
-	expect(requested.length).toBeLessThanOrEqual(40);
+	expect(requested.length).toBeLessThanOrEqual(50);
 	expect(console.log).toHaveBeenCalledExactlyOnceWith(
 		`network: read in 0.0 s, 37 requests, 18720 stations, 0 stations skipped, ` +
 			`0 measurements skipped, 0 fields dropped, ${answer?.gzip.length} bytes compressed`
@@ -170,6 +170,39 @@ test('a pass that fails half-way keeps the last network, is logged and repeated'
 	broken = false;
 	await clock.reach(240_000);
 	await vi.waitFor(() => expect(networkAnswer()).not.toBe(complete), 10_000);
+});
+
+test('a pass of 50 requests gives a network, one that needs 51 keeps the last one', async () => {
+	const clock = testClock();
+	let pages = 48;
+	let page = 0;
+	let requests = 0;
+	start({
+		...clock,
+		// Sources, `pages` pages of stations and one page of current values.
+		fetch: async (url) => {
+			requests++;
+			if (!url.includes('/v1/stations')) return new Response('{"data":[],"has_more":false}');
+			page++;
+			const body = { data: [], next_after: `s${page}`, has_more: page < pages };
+			return new Response(JSON.stringify(body));
+		}
+	});
+	await vi.waitFor(() => expect(networkAnswer()).toBeDefined());
+	const complete = networkAnswer();
+	expect(requests).toBe(50);
+
+	pages = 49;
+	page = 0;
+	await clock.reach(120_000);
+	await vi.waitFor(() => expect(console.error).toHaveBeenCalled());
+
+	expect(console.error).toHaveBeenCalledExactlyOnceWith(
+		'network: pass failed after 0.0 s, 50 requests: ' +
+			'GET /v1/current?limit=1000: the pass would need more than 50 requests'
+	);
+	expect(requests).toBe(100);
+	expect(networkAnswer()).toBe(complete);
 });
 
 test('stopping ends a pass under way, starts no other and logs no failure', async () => {

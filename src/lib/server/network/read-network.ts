@@ -10,7 +10,7 @@ import {
 
 const PAGE_SIZE = 1000;
 /** The backend allows 60 requests a minute for the whole address. */
-const MAX_REQUESTS = 40;
+const MAX_REQUESTS = 50;
 const REQUEST_TIMEOUT_MS = 20_000;
 const DEFAULT_RETRY_MS = 60_000;
 /** `setTimeout` fires at once when it is given more. */

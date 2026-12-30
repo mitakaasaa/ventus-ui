@@ -93,6 +93,14 @@
 							</time>
 						</p>
 					{/if}
+				{:else if station.last_observed_at}
+					{const last = $derived(new Date(station.last_observed_at))}
+					<p>
+						{t.lastData(formatAge(language.current, last, now))}
+						<time datetime={station.last_observed_at} class="block text-text-muted">
+							{formatDateTime(language.current, last)}
+						</time>
+					</p>
 				{:else}
 					<p>{t.noData}</p>
 				{/if}
