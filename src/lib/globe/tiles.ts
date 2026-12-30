@@ -1,4 +1,5 @@
 import type { ErrorEvent, Map as GlobeMap, MapSourceDataEvent } from 'maplibre-gl';
+import { FieldReader } from './protobuf';
 import { renewTiles, TILES, TILES_MAX_ZOOM } from './style';
 
 /** In milliseconds. Only time in which the tab is visible counts. */
@@ -60,32 +61,21 @@ function isTileJson(value: unknown): value is TileJson {
 	return Array.isArray(tiles) && tiles.length > 0 && tiles.every((t) => typeof t === 'string');
 }
 
-/** The start of a layer in a vector tile: field 3, with its length in front. */
-const LAYER_TAG = (3 << 3) | 2;
-
 /**
  * Whether these bytes are a vector tile with all its layers. Over HTTP/1.1 Firefox also reports an
  * answer as complete whose connection broke off in the middle.
  */
 export function isWholeTile(bytes: Uint8Array): boolean {
-	let at = 0;
-	/** The next number of the protobuf format, or `NaN` if the bytes end before it does. */
-	function readNumber(): number {
-		let value = 0;
-		for (let factor = 1; ; factor *= 128) {
-			const byte = bytes[at++];
-			if (byte === undefined) return NaN;
-			value += (byte % 128) * factor;
-			if (byte < 128) return value;
+	try {
+		const field = new FieldReader(bytes);
+		while (field.next()) {
+			// A tile has nothing but layers, each a message in field 3.
+			if (field.number !== 3 || !field.isBytes) return false;
 		}
+		return bytes.length > 0;
+	} catch {
+		return false;
 	}
-	while (at < bytes.length) {
-		if (readNumber() !== LAYER_TAG) return false;
-		// Not `at += readNumber()`, which would add to the place before the number.
-		const length = readNumber();
-		at += length;
-	}
-	return at > 0 && at === bytes.length;
 }
 
 /**

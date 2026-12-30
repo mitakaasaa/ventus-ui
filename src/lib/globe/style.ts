@@ -7,6 +7,7 @@ import type {
 } from 'maplibre-gl';
 import type { Lang } from '../i18n';
 import { MAX_ZOOM } from './view';
+import { MOVED_COUNTRIES } from './moved-names';
 
 export interface GlobeColours {
 	readonly land: string;
@@ -52,6 +53,13 @@ const CONTINENTS = [
 
 const isCountry: ExpressionSpecification = ['==', ['get', 'class'], 'country'];
 const isCity: ExpressionSpecification = ['in', ['get', 'class'], ['literal', ['city', 'town']]];
+
+/** A country's name where it belongs. The tiles also have the moved names at their old places. */
+const isCountryInPlace: ExpressionSpecification = [
+	'all',
+	isCountry,
+	['any', ['has', 'moved'], ['!', ['in', ['get', 'iso_a2'], ['literal', [...MOVED_COUNTRIES]]]]]
+];
 
 // Borders at sea are left out.
 const isBorder: FilterSpecification = [
@@ -279,7 +287,15 @@ export function globeStyle({
 			{
 				...names,
 				id: 'places',
-				filter: ['step', ['zoom'], isCountry, 3, ['any', isCountry, isCity], 7, isCity],
+				filter: [
+					'step',
+					['zoom'],
+					isCountryInPlace,
+					3,
+					['any', isCountryInPlace, isCity],
+					7,
+					isCity
+				],
 				layout: {
 					'text-field': nameIn(lang),
 					'text-font': ['Onest'],
