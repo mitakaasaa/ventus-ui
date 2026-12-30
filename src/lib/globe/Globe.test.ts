@@ -4,7 +4,7 @@
 import { render, screen } from '@testing-library/svelte';
 import type { MapOptions } from 'maplibre-gl';
 import { tick } from 'svelte';
-import { afterEach, beforeEach, expect, test, vi, type MockInstance } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi, type MockInstance } from 'vitest';
 import { Language, languageContext, type Lang } from '../i18n';
 import { tokenNames } from '../theme';
 import Globe from './Globe.svelte';
@@ -32,6 +32,7 @@ class FakeMap {
 
 	on(event: string, listener: () => void) {
 		this.#listeners.push([event, listener]);
+		return { unsubscribe: () => this.off(event, listener) };
 	}
 	once(event: string, listener: () => void) {
 		this.on(event, listener);
@@ -219,4 +220,23 @@ test('draws at most 1.5 pixels per CSS pixel, and follows the zoom of the browse
 	vi.stubGlobal('devicePixelRatio', 1);
 	window.dispatchEvent(new Event('resize'));
 	expect(map.setPixelRatio).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+test.each([
+	['', false],
+	['?debug', true],
+	['?other=debug', false]
+])('with "%s" in the address the drawing speed is shown: %s', async (search, shown) => {
+	history.replaceState(null, '', `/globe${search}`);
+	onTestFinished(() => history.replaceState(null, '', '/'));
+	open();
+	const map = await createdMap();
+	await tick();
+
+	const display = screen.queryByRole('region', { name: 'Drawing speed' });
+	expect(display !== null).toBe(shown);
+	// Also the frames before the style is loaded.
+	map.fire('render');
+	await tick();
+	if (shown) expect(display?.textContent).toMatch(/Frames drawn:\s*1/);
 });

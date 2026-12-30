@@ -1,11 +1,13 @@
 // Whole runs of browser tests, as `bun run test:browser` starts them: what makes a test fail, and
 // what is left afterwards.
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, onTestFinished, test } from 'vitest';
+import { COPIES } from './build-site.ts';
 import { shellEnvironment } from './environment.ts';
+import { processesWith } from './processes.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -15,26 +17,11 @@ interface Report {
 	}[];
 }
 
-/** Command lines of the running processes that got this variable, directly or from a parent. */
-async function processesWith(variable: string): Promise<string[]> {
-	const ids = (await readdir('/proc')).filter((name) => /^\d+$/.test(name));
-	const commands = await Promise.all(
-		ids.map(async (id) => {
-			try {
-				const environment = await readFile(`/proc/${id}/environ`, 'utf8');
-				if (!environment.split('\0').includes(variable)) return [];
-				return [(await readFile(`/proc/${id}/cmdline`, 'utf8')).replaceAll('\0', ' ')];
-			} catch {
-				// Ended meanwhile, or belongs to somebody else.
-				return [];
-			}
-		})
-	);
-	return commands.flat();
-}
-
-/** Runs one file of nested/ and watches the processes that belong to this run. */
-async function run(file: string) {
+/**
+ * Runs one file of nested/ and watches the processes that belong to this run. With `killWhen` the
+ * run is killed as soon as one of them has this text in its command line.
+ */
+async function run(file: string, killWhen?: string) {
 	const folder = await mkdtemp(join(tmpdir(), 'ventus-runs-'));
 	onTestFinished(() => rm(folder, { recursive: true, force: true }));
 	const temporary = await mkdtemp(join(folder, 'tmp-'));
@@ -50,42 +37,57 @@ async function run(file: string) {
 		{
 			cwd: ROOT,
 			env: shellEnvironment({ [name]: value, TMPDIR: temporary }),
+			// A process group of its own, which can be killed as a whole.
+			detached: true,
 			stdio: ['ignore', 'ignore', 'ignore']
 		}
 	);
 	onTestFinished(() => child.kill());
 
-	const seen = new Set<string>();
-	while (child.exitCode === null) {
-		for (const command of await processesWith(mark)) seen.add(command);
+	const commands = new Set<string>();
+	while (child.exitCode === null && child.signalCode === null) {
+		for (const { command } of await processesWith(mark)) commands.add(command);
+		if (killWhen && [...commands].some((command) => command.includes(killWhen))) {
+			process.kill(-child.pid, 'SIGKILL');
+			await child.exited;
+		}
 		await Promise.race([child.exited, Bun.sleep(100)]);
 	}
-	const { testResults } = (await Bun.file(report).json()) as Report;
+	const seen = [...commands].join('\n');
 	return {
 		code: child.exitCode,
-		seen: [...seen].join('\n'),
-		left: await processesWith(mark),
-		// Bun's cache of compiled modules is not ours; profiles of Firefox would be.
-		leftFiles: (await readdir(temporary)).filter((name) => name !== 'node-compile-cache'),
-		failures: Object.fromEntries(
-			testResults
-				.flatMap((result) => result.assertionResults)
-				.filter((result) => result.status === 'failed')
-				.map((result) => [result.title, result.failureMessages.join('\n')])
-		)
+		seen,
+		/** What is there of the run at this moment. */
+		left: async () => ({
+			processes: await processesWith(mark),
+			// Bun's cache of compiled modules is not ours; profiles of Firefox would be.
+			files: (await readdir(temporary)).filter((name) => name !== 'node-compile-cache'),
+			copies: (await readdir(COPIES)).filter((name) => seen.includes(join(COPIES, name)))
+		}),
+		failures: async () => {
+			const { testResults } = (await Bun.file(report).json()) as Report;
+			return Object.fromEntries(
+				testResults
+					.flatMap((result) => result.assertionResults)
+					.filter((result) => result.status === 'failed')
+					.map((result) => [result.title, result.failureMessages.join('\n')])
+			);
+		}
 	};
 }
 
-test('a failing and a passing run at the same time end as they should and leave nothing', async () => {
-	const [failing, passing] = await Promise.all([
+test('a failing, a passing and a killed run at the same time end as they should and leave nothing', async () => {
+	const [failing, passing, killed] = await Promise.all([
 		run('failing.nested.ts'),
-		run('passing.nested.ts')
+		run('passing.nested.ts'),
+		// The hardest end: nothing in the run can react to it, and Firefox goes on.
+		run('failing.nested.ts', '--remote-debugging-port')
 	]);
 
-	expect(passing.failures).toEqual({});
+	expect(await passing.failures()).toEqual({});
 	expect(passing.code).toBe(0);
 	expect(failing.code).toBe(1);
-	expect(failing.failures).toEqual({
+	expect(await failing.failures()).toEqual({
 		assertion: expect.stringContaining('something else'),
 		'request of the page': expect.stringContaining('https://page.example/data'),
 		'request of a worker': expect.stringContaining('https://worker.example/tile'),
@@ -93,12 +95,14 @@ test('a failing and a passing run at the same time end as they should and leave 
 		'message in the console': expect.stringContaining('the globe is flat'),
 		'uncaught error': expect.stringContaining('nobody catches this')
 	});
-	for (const { seen, left, leftFiles } of [failing, passing]) {
+	expect(killed.code).toBeNull();
+	for (const { seen, left } of [failing, passing, killed]) {
 		// Otherwise "nothing is left" would also hold if the search found nothing at all.
 		expect(seen).toContain('--remote-debugging-port');
 		expect(seen).toContain('site-process.ts');
-		expect(left).toEqual([]);
-		expect(leftFiles).toEqual([]);
+		expect(seen).toContain(COPIES);
+		// Removed right after the run, by a process that outlives it.
+		await expect.poll(left, { timeout: 10_000 }).toEqual({ processes: [], files: [], copies: [] });
 	}
-	// Two builds, which wait for each other, and seven tests in two Firefoxes: 15 seconds here.
+	// Three builds, which wait for each other, and tests in three Firefoxes: 24 seconds here.
 }, 60_000);
