@@ -1,0 +1,8 @@
+build/
+.svelte-kit/
+bun.lock
+.scrum/
+.claude/
+CLAUDE.md
+static/globe/outlines.json
+tests/fixtures/
