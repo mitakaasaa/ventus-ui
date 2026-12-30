@@ -214,19 +214,20 @@ describe('the cover of coasts that do not exist', () => {
 			).size;
 
 		// The coast of Fiji is at 16.97° S. At level 2 the strip begins a quarter of a pixel, 0.04°, below.
-		for (const sea of [80, 70, 60, 30, 0, -17.02, -40, -70]) expect(sidesAt(sea)).toBe(2);
-		// Wrangel Island, Chukotka and Antarctica.
-		for (const land of [71.2, 68.9, 67, 65.2, -84.9]) expect(sidesAt(land)).toBe(0);
-		// Fiji, which is one island up to level 1, and the Ross Ice Shelf, which is there from level 6.
-		for (const land of level < 2 ? [-16.3] : [-16.16, -16.5, -16.85]) expect(sidesAt(land)).toBe(0);
+		for (const sea of [-17.02, -40, -70, -77.6]) expect(sidesAt(sea)).toBe(2);
+		// Wrangel Island, Chukotka, Fiji and Antarctica.
+		for (const land of [71.2, 67, -16.3, -84.9]) expect(sidesAt(land)).toBe(0);
+		// Another island of Fiji and the Ross Ice Shelf are only in tiles of higher levels.
+		if (level >= 2) expect(sidesAt(-16.85)).toBe(0);
 		if (level >= 6) expect(sidesAt(-80)).toBe(0);
 	});
 
-	test.each(levels)('at level %i is at most half a pixel wide where coasts cross it', (level) => {
-		for (const [west, south, east] of strips(level)) {
-			// South of Fiji it is wider in the east, but only at sea.
-			if (west < 0 && south < -70) continue;
-			expect(((east - west) / 360) * 512 * 2 ** level).toBeLessThanOrEqual(0.5);
+	test.each(levels)('at level %i is wider than half a pixel only where all is sea', (level) => {
+		for (const [west, , east] of strips(level)) {
+			const pixels = ((east - west) / 360) * 512 * 2 ** level;
+			if (west > 0) expect(pixels).toBeLessThanOrEqual(0.5);
+			// The nearest land in the east is Scott Island, 0.08° from 180°.
+			else expect(pixels <= 0.5 || east + 180 <= 0.05 + 1e-9).toBe(true);
 		}
 	});
 });

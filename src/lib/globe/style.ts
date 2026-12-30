@@ -132,51 +132,22 @@ export function renewTiles(
 	}
 }
 
-type Range = readonly [north: number, south: number];
-
 /**
- * Where there is sea at 180°, by the first level of the tiles that it holds for, rounded by up to
- * 0.02° towards the sea. The coasts of the tiles come from Natural Earth up to level 5 (1:110 million,
- * then 1:50 and 1:10 million) and from OpenStreetMap above, so the latitudes differ.
- *
- * Read from the tiles in tests/fixtures/tiles: levels 0 and 1, and all coasts of level 6 and higher
- * except Antarctica, from the tiles 7-0-*. No tile is saved for the others: levels 2 to 5 are from
- * `ne_50m_ocean` and `ne_10m_ocean` of Natural Earth 5.1.2, and the Ross Ice Shelf, which is land
- * from level 6 on, is from way 1015000999 of OpenStreetMap.
+ * From which latitude to which the sea meets 180° between Fiji and Antarctica, by the first level of
+ * the tiles that it holds for. Only there do tiles have a coast by mistake: the polygon of the sea has
+ * a slit in those of levels 0 and 1. The tiles take their coasts from other sources at higher levels.
+ * These are the coasts of the saved tiles in tests/fixtures/tiles, rounded towards the sea.
  */
-const SEA_AT_DATE_LINE: readonly { readonly from: number; readonly ranges: readonly Range[] }[] = [
-	{
-		from: 0,
-		ranges: [
-			[85, 71.53],
-			[70.83, 68.98],
-			[64.97, -16.04],
-			[-16.56, -84.7]
-		]
-	},
-	{
-		from: 2,
-		ranges: [
-			[85, 71.54],
-			[70.99, 68.99],
-			[65.06, -16.12],
-			[-16.17, -16.44],
-			[-16.54, -16.77],
-			[-16.97, -84.34]
-		]
-	},
-	{
-		from: 6,
-		ranges: [
-			[85, 71.54],
-			[70.97, 68.98],
-			[65.03, -16.13],
-			[-16.17, -16.48],
-			[-16.53, -16.76],
-			[-16.97, -77.7]
-		]
-	}
-];
+const SEA_BELOW_FIJI = [
+	// 1-0-1 and 1-1-1: 16.552° and 84.714° S. As in Natural Earth 5.1.2, 1:110 million.
+	{ from: 0, north: -16.56, south: -84.7 },
+	// 2-0-3, 3-0-4, 4-0-15, 5-0-17 and 5-0-31: 16.965° and 84.352° S. As in Natural Earth, 1:50 and
+	// 1:10 million.
+	{ from: 2, north: -16.97, south: -84.34 },
+	// 7-0-70: 16.967° S. 6-0-54: 77.703° S, the edge of the Ross Ice Shelf, which is land from here on.
+	// As in OpenStreetMap, way 1015000999.
+	{ from: 6, north: -16.97, south: -77.7 }
+] as const;
 
 /**
  * Strips of sea along 180° for one level of the tiles. They are a quarter of a pixel wide on each
@@ -185,43 +156,34 @@ const SEA_AT_DATE_LINE: readonly { readonly from: number; readonly ranges: reado
  * always have the width of a coast. An outline is half transparent at its sides, so each strip is
  * there several times.
  *
- * A tile of level 1 that is enlarged until better ones are there has its false line up to 0.04° east
- * of 180°. From Fiji to Antarctica there is no land within 0.08°, so the strip covers that too.
+ * Above level 1 this is for tiles of level 1 that are enlarged until better ones are there. Their slit
+ * is up to 0.04° east of 180°. The strip covers that too: the nearest land in the east is Scott Island,
+ * 0.08° away in OpenStreetMap.
  */
 function dateLine(level: number) {
 	const width = (0.25 * 360) / (512 * 2 ** level);
-	const ranges = SEA_AT_DATE_LINE.findLast(({ from }) => from <= level)?.ranges ?? [];
 	/** The same distance to the north or south. */
 	const height = (latitude: number) => width * Math.cos((latitude * Math.PI) / 180);
-	const strip = (west: number, east: number, [coastInNorth, coastInSouth]: Range) => {
-		const [north, south] = [
-			coastInNorth - height(coastInNorth),
-			coastInSouth + height(coastInSouth)
-		];
-		return [
-			[
-				[west, south],
-				[east, south],
-				[east, north],
-				[west, north],
-				[west, south]
-			]
-		];
-	};
+	const sea = SEA_BELOW_FIJI.findLast(({ from }) => from <= level) ?? SEA_BELOW_FIJI[0];
+	const north = sea.north - height(sea.north);
+	const south = sea.south + height(sea.south);
+	const strip = (west: number, east: number) => [
+		[
+			[west, south],
+			[east, south],
+			[east, north],
+			[west, north],
+			[west, south]
+		]
+	];
+	// One for each side: at level 0 MapLibre leaves out what crosses 180°.
+	const strips = [strip(180 - width, 180), strip(-180, -180 + Math.max(width, 0.05))];
 	return {
 		type: 'Feature' as const,
 		properties: { level },
 		geometry: {
 			type: 'MultiPolygon' as const,
-			// One for each side: at level 0 MapLibre leaves out what crosses 180°.
-			coordinates: ranges.flatMap((range) => {
-				const isSouth = range === ranges.at(-1);
-				const strips = [
-					strip(180 - width, 180, range),
-					strip(-180, -180 + (isSouth ? Math.max(width, 0.05) : width), range)
-				];
-				return Array.from({ length: 3 }, () => strips).flat();
-			})
+			coordinates: Array.from({ length: 3 }, () => strips).flat()
 		}
 	};
 }
