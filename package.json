@@ -7,6 +7,7 @@
 	"packageManager": "bun@1.5.0",
 	"scripts": {
 		"dev": "bun --bun vite dev",
+		"offline": "bun --no-orphans scripts/offline.ts",
 		"build": "bun --bun vite build",
 		"serve": "bun scripts/serve.ts",
 		"start": "bun scripts/start.ts",

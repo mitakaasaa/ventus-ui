@@ -64,6 +64,7 @@ The browser tests also read:
 | Command                | What it does                                          |
 | ---------------------- | ----------------------------------------------------- |
 | `bun run dev`          | Development server that reloads on changes            |
+| `bun run offline`      | The same with saved data and map tiles, see below     |
 | `bun run build`        | Builds the site into `build/`                         |
 | `bun run serve`        | Serves the built site without opening a browser       |
 | `bun run format`       | Formats all files                                     |
@@ -72,19 +73,18 @@ The browser tests also read:
 | `bun run test`         | Unit and component tests                              |
 | `bun run test:browser` | Builds the site and tests it in the installed Firefox |
 
-`bun run dev` reads the live ventus-meteo too. To work without it, start the fake backend of the tests, which serves the network saved on 2026-12-29. It prints its address and runs until Ctrl+C:
+`bun run dev`, `serve` and `start` read the live ventus-meteo and the live tile server. To look at the site without them, for example at a change of the globe, use:
 
 ```sh
-bun -e "const fake = await import('./tests/browser/fake-backend.ts'); console.log(fake.startFakeBackend(await fake.savedNetwork()).url)"
+bun run offline
 ```
 
-Then, in a second terminal, with that address:
+It starts the [fake backend](../tests/browser/fake-backend.ts) with the network saved on 2026-12-29, a server with the [saved map tiles](../tests/fixtures/tiles/README.md) and the development server, prints the address of the site and runs until Ctrl+C. `VENTUS_METEO_URL` and `PUBLIC_TILES_URL` are ignored. Further arguments go on to Vite, for example `bun run offline --port 3000`. Several copies can run at once: Vite takes the next free port.
 
-```sh
-VENTUS_METEO_URL=http://127.0.0.1:<port> bun run dev
-```
+- The whole world is saved at levels 0 and 1, and a few places from nearby, above all Switzerland (8.23, 46.8) up to level 10. Everywhere else the map is enlarged from a lower level, so it is coarse and lacks small countries and towns.
+- The tile server can be reached only from this computer: with `--host` the site opens on other devices, but without its detailed map.
 
-A change to the server loop needs a restart of the development server. The map tiles still come from the tile server; change that with `PUBLIC_TILES_URL`.
+A change to the server loop needs a restart of the development server.
 
 GitHub runs lint, check, test, build and test:browser for every pull request.
 

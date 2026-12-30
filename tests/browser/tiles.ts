@@ -1,7 +1,9 @@
-// Stands in for OpenFreeMap: the saved tiles as answers for `site.open(path, { answers })`.
+// Stands in for OpenFreeMap: the saved tiles as answers for `site.open(path, { answers })`, or from a
+// server on this computer.
 import { readdir } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PageOptions } from './site.ts';
 
@@ -13,29 +15,77 @@ export const TILES_URL = `${SERVER}/planet`;
 
 type Answers = NonNullable<PageOptions['answers']>;
 
-async function readSaved(file: string): Promise<Uint8Array> {
+async function readSaved(file: string): Promise<Uint8Array<ArrayBuffer>> {
 	return Bun.gunzipSync(await Bun.file(FIXTURES + file).bytes());
 }
 
-export async function savedTiles(): Promise<Answers> {
+interface SavedTilesOptions {
+	/** Also the tiles of levels 3 to 10 in `near/`, for looking at a few places from nearby. */
+	readonly near?: boolean;
+}
+
+interface SavedMap {
+	/** `sparse` makes MapLibre enlarge a tile of a lower level where one is not saved. */
+	readonly tileJson: { readonly tiles: readonly [string]; readonly sparse: true };
+	readonly tiles: readonly { readonly path: string; readonly body: Uint8Array<ArrayBuffer> }[];
+}
+
+/** The saved files. The path of a tile is `{z}/{x}/{y}`. */
+async function readSavedMap({ near = false }: SavedTilesOptions): Promise<SavedMap> {
 	const tileJson = JSON.parse(new TextDecoder().decode(await readSaved('planet.json.gz'))) as {
 		tiles: [string];
 	};
-	const [address] = tileJson.tiles;
-	const files = (await readdir(FIXTURES)).filter((name) => name.endsWith('.pbf.gz'));
-	const tiles = await Promise.all(
-		files.map(async (file) => {
-			const [z = '', x = '', y = ''] = file.replace('.pbf.gz', '').split('-');
-			const url = address.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-			return [url, { body: await readSaved(file) }] as const;
-		})
+	const folders = near ? ['', 'near/'] : [''];
+	const files = await Promise.all(
+		folders.map(async (folder) => (await readdir(FIXTURES + folder)).map((name) => folder + name))
 	);
+	const tiles = await Promise.all(
+		files
+			.flat()
+			.filter((file) => file.endsWith('.pbf.gz'))
+			.map(async (file) => ({
+				path: basename(file, '.pbf.gz').replaceAll('-', '/'),
+				body: await readSaved(file)
+			}))
+	);
+	return { tileJson: { ...tileJson, sparse: true }, tiles };
+}
+
+export async function savedTiles(options: SavedTilesOptions = {}): Promise<Answers> {
+	const { tileJson, tiles } = await readSavedMap(options);
+	const [address] = tileJson.tiles;
 	return [
-		// `sparse` makes MapLibre enlarge a tile of a lower level where one is not saved.
-		[TILES_URL, { body: JSON.stringify({ ...tileJson, sparse: true }) }],
-		...tiles,
+		[TILES_URL, { body: JSON.stringify(tileJson) }],
+		...tiles.map(({ path, body }) => [address.replace('{z}/{x}/{y}', path), { body }] as const),
 		[/^https:\/\/tiles\.openfreemap\.org\/planet\/.+\.pbf$/, { status: 404 }]
 	];
+}
+
+/**
+ * Serves all saved tiles on a free port of 127.0.0.1, each at its own address, and 404 for others.
+ * `url` is the address of the TileJSON.
+ */
+export async function serveSavedTiles(): Promise<{ readonly url: string; stop(): Promise<void> }> {
+	const { tileJson, tiles } = await readSavedMap({ near: true });
+	const bodies = new Map(tiles.map(({ path, body }) => [`/${path}.pbf`, body]));
+	// The next server on this port may have other tiles.
+	const headers = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
+	const server = Bun.serve({
+		hostname: '127.0.0.1',
+		port: 0,
+		fetch(request) {
+			const { origin, pathname } = new URL(request.url);
+			if (pathname === '/planet') {
+				return Response.json({ ...tileJson, tiles: [`${origin}/{z}/{x}/{y}.pbf`] }, { headers });
+			}
+			const body = bodies.get(pathname);
+			if (!body) return new Response(null, { status: 404, headers });
+			return new Response(body, {
+				headers: { ...headers, 'content-type': 'application/vnd.mapbox-vector-tile' }
+			});
+		}
+	});
+	return { url: `${server.url.origin}/planet`, stop: () => server.stop(true) };
 }
 
 /** What the tile server does with a tile. The TileJSON always answers. */
