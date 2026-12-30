@@ -7,8 +7,10 @@ import { jump, MIDDLE, openGlobe, stationsDrawn, type Place } from './globe.ts';
 import {
 	atRest,
 	gesture,
+	pass,
 	pinch,
 	record,
+	steadyClock,
 	steps,
 	turn,
 	type Gesture,
@@ -164,6 +166,7 @@ test.for(HANDS)(
 	slow,
 	async ([grab, pointer], { startSite }) => {
 		const page = await open(await startSite(), grab, pointer);
+		await steadyClock(page);
 		await jump(page, START);
 		// Otherwise a finger would also scroll the page.
 		const touchAction = await page.$eval(
@@ -175,8 +178,9 @@ test.for(HANDS)(
 		const from = [600, 430] as const;
 		const press: Gesture = { from, speed: [0, 0], moving: 0 };
 		let pressedAt = 0;
-		const strong = await push(page, pointer, STRONG, async () => {
-			await wait(400);
+		// A whole number of frames: the hand moves as far in the last one as in the others.
+		const strong = await push(page, pointer, { ...STRONG, moving: 256 }, async () => {
+			await pass(page, 400);
 			pressedAt = (await gesture(page, pointer, press)).at;
 		});
 		expectOneMovement(strong);
@@ -184,9 +188,8 @@ test.for(HANDS)(
 		// To the right: the globe shows what is further west.
 		for (const { east } of strong.after) expect(east).toBeLessThanOrEqual(0.01);
 		for (const { bearing } of strong.frames) expect(bearing).toBe(0);
-		// With a delay the globe is still getting faster when it is let go. Without one, a frame shows
-		// more or less of the hand, depending on when its event came. With few frames that is much.
-		const held = mean(strong.before.slice(grab === 'heavy' ? -2 : -8));
+		// Only the last frames: with a delay the globe is still getting faster when it is let go.
+		const held = mean(strong.before.slice(-2));
 		const first = mean(strong.after.slice(0, 2));
 		expect(first / held).toBeGreaterThan(0.7);
 		expect(first / held).toBeLessThan(1.3);
@@ -207,7 +210,7 @@ test.for(HANDS)(
 
 		await jump(page, START);
 		await gesture(page, pointer, STRONG);
-		await wait(400);
+		await pass(page, 400);
 		await gesture(page, pointer, { ...press, ending: 'never' });
 		const grabbed = await placeAt(page, from);
 		const { result, steps } = await during(page, () =>

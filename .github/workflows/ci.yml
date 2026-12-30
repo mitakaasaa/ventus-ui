@@ -27,6 +27,12 @@ jobs:
       - run: bun run build
 
   browser:
+    # Two parts side by side. scripts/browser-parts.ts divides the files of tests between them.
+    strategy:
+      # The other part goes on, so that one run shows all failures.
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -41,4 +47,4 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri xvfb xauth
       - run: bun install --frozen-lockfile
       - run: firefox --version
-      - run: xvfb-run --auto-servernum bun run test:browser
+      - run: xvfb-run --auto-servernum bun run test:browser --shard=${{ matrix.part }}/2
