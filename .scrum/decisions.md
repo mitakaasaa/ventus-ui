@@ -50,3 +50,10 @@ Decided: the variant `heavy` of #35 stays, with its speeds and times unchanged, 
 Because: speed and behaviour of the globe feel exactly right to the user, including the stop at the poles, about which they were asked and had no complaint.
 Not taken: `direct`, which follows the hand exactly and has weight only after letting go. A growing resistance towards the poles.
 Reconsider: if people find it hard to aim at a station with a globe that follows late.
+
+## D8: The shader text of MapLibre is changed when the page runs, so that points are drawn at their exact place
+2026-12-31
+Decided: `src/lib/globe/exact-places.ts` replaces two calls of sine and cosine in the shader of MapLibre's globe (#39, PR #58). Proposed by the coder, accepted by the product owner on 2026-12-31.
+Because: WebGL does not say how exact the sine of a graphics card is. On the Intel card of the reference computer the whole map was up to 7.5 pixels beside its calculated place at zoom levels 9 to 12, so the ring could mark a neighbour. With the change it is at most 0.14 pixels. If an update of MapLibre changes that text, a unit test fails and the map draws as before.
+Not taken: the ring as a layer of the map - draws frames while the globe rests. An own WebGL layer or reading pixels back - load on every frame. A patched copy of the library - breaks at every update. The projection vertical-perspective - exact only from level 10, and changes the look.
+Reconsider: when MapLibre calculates these places exactly itself, or when the unit test fails after an update.
