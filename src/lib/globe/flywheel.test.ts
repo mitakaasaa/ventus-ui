@@ -210,6 +210,29 @@ describe('a hand that lets go', () => {
 		expect(hand.pushes(262)).toBe(false);
 	});
 
+	/** A hand whose events pause for 60 ms and then say twice in a row that it is 90 pixels further. */
+	function repeating(repeatedAfter: number): Hand {
+		const hand = moving(1_500, 100);
+		hand.moveTo(new Point(240, 0), 160);
+		hand.moveTo(new Point(240, 0), 160 + repeatedAfter);
+		return hand;
+	}
+
+	test('pushes when its last event only repeats a movement that came after a pause', () => {
+		for (const after of [0, 5, 50]) expect(repeating(after).pushes(214), `${after}`).toBe(true);
+	});
+
+	test('does not push 100 ms after a movement, although its last event repeats it later', () => {
+		expect(repeating(50).pushes(259)).toBe(true);
+		expect(repeating(50).pushes(260)).toBe(false);
+	});
+
+	test('does not push when it was in the same place before the pause too', () => {
+		const hand = moving(1_000, 100);
+		for (const at of [160, 165]) hand.moveTo(new Point(100, 0), at);
+		expect(hand.pushes(169)).toBe(false);
+	});
+
 	test('pushes also after events at the same time', () => {
 		const hand = new Hand(new Point(0, 0), 5);
 		hand.moveTo(new Point(80, 0), 5);
@@ -376,6 +399,17 @@ describe('a globe in the hand', () => {
 			}
 		}
 	);
+
+	test('glides after a strong push whose last event came twice after a pause', () => {
+		const { flywheel, frames, pull, move, release } = start();
+		pull();
+		// The computer was busy for a moment.
+		frames(64);
+		move(780);
+		move(780);
+		release();
+		expect(flywheel.restsIn).toBeGreaterThanOrEqual(3_000);
+	});
 
 	test('that has caught up with a resting hand stays where it is let go', () => {
 		const { flywheel, handler, frames, pull, release, turned } = start();

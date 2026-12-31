@@ -218,7 +218,11 @@ export class Hand {
 		if (!before || at - movedAt >= STILL || place.dist(before.place) < TOLERANCE) return false;
 		const isRecent = (one: { at: number }) => movedAt - one.at <= PUSH;
 		const from = this.#before.find(isRecent) ?? this.#before.at(-1) ?? before;
-		return !place.equals(from.place);
+		if (!place.equals(from.place)) return true;
+		// An event that only repeats the one before is no rest, if that one was a movement after a pause.
+		const [earlier, repeated] = this.#before.slice(-2);
+		if (!earlier || !repeated || !isRecent(repeated)) return false;
+		return repeated.at - earlier.at > PUSH && !place.equals(earlier.place);
 	}
 }
 
