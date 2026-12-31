@@ -283,3 +283,17 @@ export async function webGl2Version(page: Page): Promise<string> {
 	if (!version) throw new Error('this Firefox has no WebGL2: the globe cannot be tested in it');
 	return version;
 }
+
+/**
+ * For `test.beforeAll`, with a time of its own. The first Firefox after the start of a computer is slow: on
+ * GitHub the first test of a run took 8 to 31 seconds, 3 when it was not the first.
+ */
+export async function startFirefox({ browsers }: { browsers: Browsers }): Promise<void> {
+	const browser = await browsers.get('mouse', true);
+	const page = await browser.newPage();
+	// This also loads what draws.
+	await webGl2Version(page);
+	await page.close();
+}
+/** In milliseconds. */
+export const FIRST_START = 120_000;

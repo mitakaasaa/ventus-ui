@@ -25,7 +25,7 @@ flowchart LR
 | `server/`               | Settings and the reading of ventus-meteo                                                         |
 | `network/`              | Types of the data and its loading in the browser                                                 |
 | `globe/`                | The map, its style, the fallback without tiles and the speed display                             |
-| `stations/`             | Points, temperature scale, legend and card                                                       |
+| `stations/`             | Points, temperature scale, choosing a station, its ring and the panel                            |
 | `i18n/`                 | Languages and formatting of numbers, dates and ages                                              |
 | `navigation/`, `start/` | Header, page titles and the start page                                                           |
 | `theme/`                | Colours, fonts and sizes; [`tokens.css`](../src/lib/theme/tokens.css) is the only place for them |

@@ -8,6 +8,7 @@
 	import { asset } from '$app/paths';
 	import { getLanguage } from '../i18n';
 	import { fontFaces, readToken } from '../theme';
+	import { drawPlacesExactly } from './exact-places';
 	import { startFlywheel, type Flywheel } from './flywheel';
 	import { globeTexts } from './messages';
 	import { addMovedNames, requestTile } from './moved-names';
@@ -168,6 +169,7 @@
 			// MapLibre itself writes errors to the console only as long as nobody listens to them.
 			globe.on('error', ({ error }) => console.error(error));
 			globe.once('style.load', () => {
+				drawPlacesExactly(globe);
 				map = globe;
 				if (window.__ventusTest) window.__ventusMap = globe;
 				stopWatching = watchTiles(

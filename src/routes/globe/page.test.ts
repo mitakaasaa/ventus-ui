@@ -25,8 +25,9 @@ const server = vi.fn<(url: string, init: { signal: AbortSignal }) => Promise<Res
 const map = {
 	addSource: vi.fn<GlobeMap['addSource']>(),
 	addLayer: vi.fn<GlobeMap['addLayer']>(),
-	// For CardPopover, which is tested on its own.
+	// For StationChooser, which is tested on its own.
 	getCanvasContainer: () => document.createElement('div'),
+	isMoving: () => false,
 	on: () => ({ unsubscribe: () => {} })
 };
 

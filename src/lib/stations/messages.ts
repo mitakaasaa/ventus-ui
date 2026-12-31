@@ -11,7 +11,9 @@ export const stationTexts = defineMessages({
 		noTemperature: 'No temperature',
 		count: (count: number) =>
 			`${formatNumber('en', count, 0)} ${plural('en', count, { one: 'station', other: 'stations' })}`,
-		read: 'Data read:'
+		read: 'Data read:',
+		choose: 'Rest the mouse on a point, or tap it',
+		close: 'Close the station'
 	},
 	ru: {
 		loading: 'Станции загружаются',
@@ -28,6 +30,8 @@ export const stationTexts = defineMessages({
 				many: 'станций',
 				other: 'станции'
 			})}`,
-		read: 'Получено:'
+		read: 'Получено:',
+		choose: 'Задержите мышь на точке или коснитесь её',
+		close: 'Закрыть станцию'
 	}
 });
