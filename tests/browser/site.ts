@@ -34,11 +34,11 @@ export interface PageOptions {
 	/**
 	 * Answers for other hosts than the site. A string is the whole address. The first match counts;
 	 * a request without a match is aborted and makes the test fail. A function is called for each
-	 * request; as long as its promise is open, the request stays without an answer.
+	 * request, with its address; as long as its promise is open, the request stays without an answer.
 	 */
 	readonly answers?: readonly (readonly [
 		address: string | RegExp,
-		answer: Outcome | (() => Outcome | Promise<Outcome>)
+		answer: Outcome | ((address: string) => Outcome | Promise<Outcome>)
 	])[];
 	/**
 	 * Lets the requests of the page go to the servers on 127.0.0.1 by themselves, so that the cache
@@ -196,7 +196,7 @@ async function openPage(
 			problems.push(`request to another host: ${url}`);
 			return request.abort();
 		}
-		const outcome = typeof answer === 'function' ? await answer() : answer;
+		const outcome = typeof answer === 'function' ? await answer(url) : answer;
 		if (outcome === 'refused') return request.abort('connectionrefused');
 		await request.respond({
 			status: outcome.status ?? 200,

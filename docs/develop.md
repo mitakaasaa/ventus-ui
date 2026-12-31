@@ -86,7 +86,7 @@ It starts the [fake backend](../tests/browser/fake-backend.ts) with the network 
 
 A change to the server loop needs a restart of the development server.
 
-GitHub runs lint, check, test, build and test:browser for every pull request.
+GitHub runs lint, check, test, build and test:browser for every pull request. The browser tests run there in two parts side by side, each with a limit of 15 minutes.
 
 ## Browser tests
 
@@ -97,6 +97,8 @@ xvfb-run --auto-servernum bun run test:browser
 ```
 
 To run one file, add it: `bun run test:browser tests/browser/idle.browser.ts`.
+
+To run one of the two parts of GitHub, add `--shard=1/2` or `--shard=2/2`. [`browser-parts.ts`](../scripts/browser-parts.ts) divides the files so that both parts take about the same time. A new file runs without being named there. If the parts drift apart, correct the seconds in it with those that the runs on GitHub print for each file.
 
 `startSite` in [`site.ts`](../tests/browser/site.ts) starts, for each test, the [fake backend](../tests/browser/fake-backend.ts), the built site and Firefox. The fake backend answers from the saved network or from a small one given by the test, and can be told to fail, to answer 429 or to stay silent. Requests of the page to other hosts are not let out: a test answers them itself, the map tiles from [saved ones](../tests/fixtures/tiles/README.md). Never make a test call the real backend or tile server.
 
