@@ -57,3 +57,10 @@ Decided: `src/lib/globe/exact-places.ts` replaces two calls of sine and cosine i
 Because: WebGL does not say how exact the sine of a graphics card is. On the Intel card of the reference computer the whole map was up to 7.5 pixels beside its calculated place at zoom levels 9 to 12, so the ring could mark a neighbour. With the change it is at most 0.14 pixels. If an update of MapLibre changes that text, a unit test fails and the map draws as before.
 Not taken: the ring as a layer of the map - draws frames while the globe rests. An own WebGL layer or reading pixels back - load on every frame. A patched copy of the library - breaks at every update. The projection vertical-perspective - exact only from level 10, and changes the look.
 Reconsider: when MapLibre calculates these places exactly itself, or when the unit test fails after an update.
+
+## D9: The panel is a fixed part of the page, and a click fixes a station in it
+2026-12-31
+Decided: the panel is always there and only its content changes. Pointing shows a station as long as the mouse is on it, a click fixes it, and a fixed station does not change while others are pointed at. The panel is glass tinted with #696969. By the user on 2026-12-31, after trying the first version.
+Because: the user wants the panel as part of the interface, not as something that opens. A fixed station can be read to the end.
+Not taken: the last station stays after the mouse has left it - chosen by the user on 2026-12-30, replaced after the trial. Showing another station for a moment while one is fixed - the content would change more often. A solid #696969 - grey labels would have a contrast of 2.2 and orange signs 2.6, where 4.5 is needed.
+Reconsider: when several stations are compared (phase 2).

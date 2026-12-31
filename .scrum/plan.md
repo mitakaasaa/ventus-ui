@@ -123,7 +123,7 @@ Legal limits:
 Sprint 02. From the user's feedback of 2026-12-30, open points settled with the user on the same day.
 - Goal: the globe turns like a heavy flywheel and stays readable, and reading stations does not flicker.
 - Now: the black land runs into the black background at the edge of the globe. The card jumps beside the mouse and covers the map. Labels lag behind quick turns and show through the globe. Country names are larger than their countries. The globe starts and stops abruptly.
-- Afterwards: a thin line closes the globe. A frosted panel at the top left holds the scale and the last station pointed at. Names fade out during a turn and come back when the globe comes to rest. A country is named only when its name fits. The globe turns with weight and comes to rest softly.
+- Afterwards: a thin line closes the globe. A frosted panel along the left side holds the scale and the station pointed at or fixed by a click. Names fade out during a turn and come back when the globe comes to rest. A country is named only when its name fits. The globe turns with weight and comes to rest softly.
 - How to check it: open the globe, push it hard and let go, watch the names and the edge until it rests. Sweep the mouse across Germany and watch the panel. Zoom from the whole globe into Switzerland, step by step, and watch the names.
 - Order: the movement (R12) comes first with both variants, because the user has to try it before the names (R10) are built on it.
 - Depends on: phase 1
@@ -134,16 +134,20 @@ Sprint 02. From the user's feedback of 2026-12-30, open points settled with the 
 - [ ] It adds no frames while the globe rests.
 
 #### R9: The station is shown in a fixed panel on the left, not beside the mouse.
+Rewritten on 2026-12-31 after the user's trial: the panel is a fixed part of the page, and a click fixes a station in it (D9).
 Replaces in R4: "The card appears within 100 ms" and "The card is completely visible also at the edge of the window". The other criteria of R4 stay.
-- [ ] One panel at the top left holds the temperature scale, the number of stations and the time of the data, and below them the station pointed at. Its position and width never change with the mouse. In a window of 1280 × 800 it is at most 30 % of the width; what is too long scrolls inside.
-- [ ] The panel changes to another station when the mouse has rested on it for 100 ms, and is drawn at most 100 ms later. Sweeping over 50 stations without resting changes nothing in the panel.
-- [ ] When the mouse leaves the station, or the globe is turned or zoomed, the last station stays, and the ring stays on its point and moves with it. Behind the globe the ring is not visible.
-- [ ] Escape and a button in the panel close the station; the scale stays. Before the first station the panel says in one line how to choose one.
-- [ ] On the way from the point into the panel the station does not change unless the mouse rests on another one, so that links can be followed and long content scrolled.
+- [ ] The panel is always there, also without a station and while data loads. Only its content changes, never its place or size.
+- [ ] It reaches from the navigation to the bottom of the window, with a gap of about 5 mm (20 px) to the navigation, the left edge and the bottom edge. In a window of 1280 × 800 panel and gap together are at most 30 % of the width. What is too long scrolls inside. It covers no message, button or credit.
+- [ ] At its top it holds the temperature scale, the number of stations and the time of the data, below them the station. Without a station that part is empty except for one quiet line that says how to choose and to fix one.
+- [ ] Pointing: when the mouse has rested on a station for 50 ms, the station is shown at most 100 ms later. When the mouse leaves it, that part becomes empty after 150 ms, unless the mouse rests on another station by then, so that nothing flashes between neighbours. It also becomes empty when the globe starts to turn.
+- [ ] Fixing: a click on a station fixes it. It stays while the mouse points at other stations, and while the globe is turned, glides or is zoomed. Only a click on another station changes it. A click on a free place of the globe, Escape or the button in the panel empty the panel. A drag is not a click: it neither fixes nor empties a fixed station.
+- [ ] One can see that a station is fixed: only then the button to close is there, and the ring looks different.
+- [ ] The ring stays on the point and moves with it. Behind the globe it is not visible.
+- [ ] Sweeping over 50 stations without resting changes nothing in the panel.
 - [ ] Several stations at one point are all listed, as before.
-- [ ] The panel looks like frosted glass with slightly shining edges, and can be told apart from land, sea and background. Its text has a contrast of at least 4.5:1 over any part of the map, also over many bright points.
-- [ ] R5 still holds with the panel: at least 50 frames per second. The user measures it. If it fails, the panel becomes a denser background without blur.
-- [ ] In a window narrower than 640 pixels the scale is at the top, and a tapped station opens at the bottom over the full width, on at most half of the height. A tap elsewhere closes it.
+- [ ] The panel is frosted glass tinted with #696969, with rounded corners and slightly shining edges. All text, signs and links in it have a contrast of at least 4.5:1 over any part of the map, also over many bright points.
+- [ ] R5 still holds with the panel over the whole height. Measured by the user on 2026-12-31 with the smaller panel: 60.0 frames per second, longest frame 37 ms. If the high one fails, it becomes a denser background without blur.
+- [ ] In a window narrower than 640 pixels the scale is at the top, and a tapped station opens at the bottom over the full width, on at most half of the height. Without a station nothing is there. A tap on a free place of the globe closes it. Colour and corners are the same.
 
 #### R10: Names are not drawn while the globe turns quickly.
 - [ ] When the globe is grabbed and moved, all names on it fade out within 250 to 330 ms. Pressing without moving hides nothing.
@@ -173,6 +177,7 @@ Replaces in R4: "The card appears within 100 ms" and "The card is completely vis
 
 #### R13: What the review of sprint 01 left over is done.
 - [ ] No coast line that does not exist is drawn along 180 degrees, with and without tiles.
+- [ ] No straight coast line is drawn in the open sea where the map data is cut into pieces, for example north of Bilbao at 2.8125 degrees west (found by the user on 2026-12-31). It is solved by a rule for all such cuts, not for this place. Real coasts stay.
 - [ ] A pass may use up to 50 requests. Replaces "at most 40" in R2.
 - [ ] A station without values that has sent data before says when it last did. "No data yet" stays for a station that never has.
 - [ ] One command starts the site with the fake backend and saved map tiles, without any request to the live services. It is described in `docs/develop.md`.
