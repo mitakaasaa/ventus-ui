@@ -1,5 +1,13 @@
 import { expect, test } from 'vitest';
-import { firstZoom, furthestLatitude, globeRadius, horizonAngle, lowestZoom } from './view';
+import {
+	edgeRadius,
+	FIRST_CENTER,
+	firstZoom,
+	furthestLatitude,
+	globeRadius,
+	horizonAngle,
+	lowestZoom
+} from './view';
 
 // That the globe really fits, and stops at its lowest level, is tested in the browser.
 test('a window of double size shows the globe one level larger', () => {
@@ -45,4 +53,23 @@ test('less of a larger globe is in sight, and never half of it', () => {
 	// Seen from as high above the ground as its radius, the horizon is 60 degrees away.
 	expect(degrees(400 / Math.tan((36.87 * Math.PI) / 360))).toBeCloseTo(60);
 	expect(degrees(100_000)).toBeLessThan(10);
+});
+
+test('the edge of the first view is where nine tenths of the window end', () => {
+	for (const [width, height] of [
+		[1920, 1080],
+		[360, 640]
+	] as const) {
+		const radius = globeRadius(firstZoom(width, height), FIRST_CENTER[1]);
+		expect(edgeRadius(radius, height)).toBeCloseTo(0.45 * Math.min(width, height));
+	}
+});
+
+test('the edge is nearer to the middle than the radius of the globe', () => {
+	// The camera is 400 / tan(18.435 degrees) = 1,200 pixels away. For a radius of 1,600 the triangle
+	// to the edge has the sides 2,800 and 1,600: 1,200 * 1,600 / sqrt(2,800² - 1,600²).
+	expect(edgeRadius(1_600, 800)).toBeCloseTo(835.6, 0);
+	expect(edgeRadius(0, 800)).toBe(0);
+	expect(edgeRadius(1, 800)).toBeCloseTo(1, 2);
+	expect(edgeRadius(1, 0)).toBe(0);
 });

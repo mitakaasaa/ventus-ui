@@ -60,6 +60,16 @@ export function horizonAngle(radius: number, height: number): number {
 	return Math.acos(radius / (radius + cameraDistance(height)));
 }
 
+/**
+ * How far the edge of the globe is from the middle of a map of this height, in pixels. It is less than
+ * the radius of the globe, because the camera is so near that it sees less than half of it.
+ */
+export function edgeRadius(radius: number, height: number): number {
+	const distance = cameraDistance(height);
+	// The line of sight touches the globe there: distance * radius / sqrt((radius + distance)² - radius²).
+	return radius * Math.sqrt(distance / (2 * radius + distance));
+}
+
 /** The zoom level at which the whole globe is in sight and fills nine tenths of the window. */
 export function firstZoom(width: number, height: number): number {
 	const wanted = 0.45 * Math.min(width, height);
