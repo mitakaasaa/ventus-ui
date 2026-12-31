@@ -73,6 +73,16 @@ export function edgeRadius(radius: number, height: number): number {
 	return radius * Math.sqrt(distance / (2 * radius + distance));
 }
 
+/** Whether all of the globe is inside of a map of this size, with this latitude in its middle. */
+export function isWholeGlobeVisible(
+	width: number,
+	height: number,
+	zoom: number,
+	latitude: number
+): boolean {
+	return 2 * edgeRadius(globeRadius(zoom, latitude), height) <= Math.min(width, height);
+}
+
 /** The zoom level at which the whole globe is in sight and fills nine tenths of the window. */
 export function firstZoom(width: number, height: number): number {
 	const wanted = 0.45 * Math.min(width, height);

@@ -6,6 +6,7 @@ import {
 	furthestLatitude,
 	globeRadius,
 	horizonAngle,
+	isWholeGlobeVisible,
 	lowestZoom
 } from './view';
 
@@ -72,4 +73,35 @@ test('the edge is nearer to the middle than the radius of the globe', () => {
 	expect(edgeRadius(0, 800)).toBe(0);
 	expect(edgeRadius(1, 800)).toBeCloseTo(1, 2);
 	expect(edgeRadius(1, 0)).toBe(0);
+});
+
+// From a camera 1,200 pixels away, a globe whose edge is 400 pixels from the middle has the radius
+// 1,200 * s / (1 - s) with s = 400 / sqrt(400² + 1,200²): 555.0 pixels, level 2.768 at the equator.
+// For a window of 360 x 640 the same with 960 and 180 gives 216.9 pixels and level 1.412.
+test.each([
+	[1280, 800, 2.768, 'the height'],
+	[800, 800, 2.768, 'both sides'],
+	[360, 640, 1.412, 'the width']
+])(
+	'in a window of %i x %i the whole globe is visible up to level %f: %s',
+	(width, height, level) => {
+		expect(isWholeGlobeVisible(width, height, level - 0.001, 0)).toBe(true);
+		expect(isWholeGlobeVisible(width, height, level + 0.001, 0)).toBe(false);
+	}
+);
+
+test.each([60, -60])(
+	'around latitude %i the same globe is visible up to one level lower',
+	(latitude) => {
+		expect(isWholeGlobeVisible(1280, 800, 1.767, latitude)).toBe(true);
+		expect(isWholeGlobeVisible(1280, 800, 1.769, latitude)).toBe(false);
+	}
+);
+
+test.each([
+	[1920, 1080],
+	[1280, 800],
+	[360, 640]
+])('the first view in a window of %i x %i shows the whole globe', (width, height) => {
+	expect(isWholeGlobeVisible(width, height, firstZoom(width, height), FIRST_CENTER[1])).toBe(true);
 });

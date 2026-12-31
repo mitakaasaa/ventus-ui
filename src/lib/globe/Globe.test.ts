@@ -24,6 +24,7 @@ class FakeMap {
 	readonly remove = vi.fn();
 	readonly setPixelRatio = vi.fn();
 	readonly style = {};
+	zoom = 1;
 
 	constructor(readonly options: MapOptions) {
 		if (FakeMap.failure) throw FakeMap.failure;
@@ -53,7 +54,13 @@ class FakeMap {
 		return { lng: 5, lat: 48 };
 	}
 	getZoom() {
-		return 1;
+		return this.zoom;
+	}
+	getMinZoom() {
+		return 0;
+	}
+	getMaxZoom() {
+		return 12;
 	}
 	getPixelRatio() {
 		return this.options.pixelRatio;
@@ -147,6 +154,70 @@ test('a change of the language reaches the names, the map and the buttons of the
 	expect(JSON.stringify(map.setLayoutProperty.mock.calls)).not.toContain('name:ru');
 	expect(FakeMap.created).toHaveLength(1);
 	expect(map.setStyle).not.toHaveBeenCalled();
+});
+
+/** jsdom lays nothing out: every element gets this size. */
+function sizeElements(width: number, height: number): void {
+	vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+	vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
+}
+
+// In a window of 1280 x 800 the whole globe is visible up to about level 2.2 with 48° in the middle.
+test('names of continents are hidden and shown only when the answer changes', async () => {
+	sizeElements(1280, 800);
+	open();
+	const map = await createdMap();
+	map.fire('move');
+	expect(map.setLayoutProperty).not.toHaveBeenCalled();
+	map.fire('style.load');
+	await tick();
+	map.setLayoutProperty.mockClear();
+	const calls = () => map.setLayoutProperty.mock.calls.splice(0);
+
+	// They are visible from the start, so there is nothing to change.
+	map.zoom = 2;
+	map.fire('move');
+	expect(calls()).toEqual([]);
+
+	map.zoom = 2.5;
+	map.fire('move');
+	map.fire('move');
+	expect(calls()).toEqual([['continents', 'visibility', 'none']]);
+
+	map.zoom = 2;
+	map.fire('move');
+	map.fire('move');
+	expect(calls()).toEqual([['continents', 'visibility', 'visible']]);
+});
+
+test('names of continents are hidden at once if the globe is loaded from near', async () => {
+	sizeElements(1280, 800);
+	open();
+	const map = await createdMap();
+	map.zoom = 6;
+
+	map.fire('style.load');
+
+	expect(map.setLayoutProperty).toHaveBeenCalledWith('continents', 'visibility', 'none');
+});
+
+test('a new size of the map alone hides and shows the names of continents', async () => {
+	sizeElements(1280, 800);
+	open();
+	const map = await createdMap();
+	map.fire('style.load');
+	await tick();
+	map.setLayoutProperty.mockClear();
+
+	sizeElements(400, 800);
+	map.fire('resize');
+	sizeElements(1280, 800);
+	map.fire('resize');
+
+	expect(map.setLayoutProperty.mock.calls).toEqual([
+		['continents', 'visibility', 'none'],
+		['continents', 'visibility', 'visible']
+	]);
 });
 
 test('leaving removes the map, also before its style is loaded', async () => {

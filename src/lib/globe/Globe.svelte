@@ -17,11 +17,12 @@
 		globeStyle,
 		hideOutlines,
 		setLabelLanguage,
+		showContinents,
 		showOutlines,
 		type GlobeColours
 	} from './style';
 	import { watchTiles } from './tiles';
-	import { FIRST_CENTER, firstZoom, lowestZoom, MAX_ZOOM, TILT } from './view';
+	import { FIRST_CENTER, firstZoom, isWholeGlobeVisible, lowestZoom, MAX_ZOOM, TILT } from './view';
 	import { hasWebGl2, isWebGlError } from './webgl';
 
 	type DebugDisplay = typeof import('./DebugDisplay.svelte').default;
@@ -132,6 +133,25 @@
 		canZoomOut = zoom - lowestZoom(moved.getMinZoom(), moved.getCenter().lat) > 0.001;
 	}
 
+	/** Shows the names of continents only while the whole globe is in the window. */
+	function followContinents(globe: GlobeMap): void {
+		// As the style has it at first.
+		let shown = true;
+		const follow = () => {
+			const { clientWidth, clientHeight } = container;
+			const { lat } = globe.getCenter();
+			const visible = isWholeGlobeVisible(clientWidth, clientHeight, globe.getZoom(), lat);
+			// Every change of the style draws a frame.
+			if (visible === shown) return;
+			shown = visible;
+			showContinents(globe, visible);
+		};
+		follow();
+		globe.on('move', follow);
+		// While the globe is moving, a new size of the window comes without a `move` of its own.
+		globe.on('resize', follow);
+	}
+
 	/** MapLibre lets the wheel glide also for people who do not want motion. For them this jumps. */
 	function jumpByWheel(event: WheelEvent): void {
 		if (!map || !prefersReducedMotion.current) return;
@@ -173,6 +193,7 @@
 			globe.on('error', ({ error }) => console.error(error));
 			globe.once('style.load', () => {
 				drawPlacesExactly(globe);
+				followContinents(globe);
 				map = globe;
 				if (window.__ventusTest) window.__ventusMap = globe;
 				stopWatching = watchTiles(
