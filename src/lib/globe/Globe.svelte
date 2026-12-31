@@ -186,8 +186,6 @@
 			const colours = readColours();
 			const globe = (created = createMap(maplibre, colours));
 			flywheel = startFlywheel(globe, {
-				// With `?grab=heavy` in the address, until one of the two is chosen.
-				heavy: new URLSearchParams(location.search).get('grab') === 'heavy',
 				reducedMotion: () => prefersReducedMotion.current
 			});
 			// Before the first frame, so that all of them are counted.
