@@ -18,8 +18,10 @@ import {
 	type Recording,
 	type Step
 } from './hand.ts';
-import { test, type Site } from './site.ts';
+import { FIRST_START, startFirefox, test, type Site } from './site.ts';
 import { savedTiles } from './tiles.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 type Grab = 'direct' | 'heavy';
 const GRABS: readonly Grab[] = ['direct', 'heavy'];

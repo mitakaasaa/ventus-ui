@@ -1,7 +1,9 @@
 // The start page, the header and the error page of the built site.
 import puppeteer, { type Page } from 'puppeteer-core';
 import { describe, expect } from 'vitest';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 const HEADING = {
 	en: 'Current weather from about 19,000 stations',

@@ -4,7 +4,14 @@ import { beforeAll, expect } from 'vitest';
 import type { TileWaits } from '../../src/lib/globe/tiles.ts';
 import { savedNetwork } from './fake-backend.ts';
 import { overlaps, PARTS, stationsDrawn } from './globe.ts';
-import { test as base, type Answer, type PageOptions, type Site } from './site.ts';
+import {
+	FIRST_START,
+	startFirefox,
+	test as base,
+	type Answer,
+	type PageOptions,
+	type Site
+} from './site.ts';
 import {
 	savedTiles,
 	startTileServer,
@@ -32,6 +39,8 @@ const test = base.extend(
 		};
 	}
 );
+
+test.beforeAll(startFirefox, FIRST_START);
 
 let tiles: Answers;
 beforeAll(async () => {

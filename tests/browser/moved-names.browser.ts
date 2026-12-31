@@ -5,8 +5,10 @@ import { expect } from 'vitest';
 import countryLevels from '../../src/lib/globe/country-levels.json' with { type: 'json' };
 import type { CountryName } from '../../src/lib/globe/moved-names.ts';
 import { jump, openGlobe, type Place } from './globe.ts';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
 import { savedTiles } from './tiles.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 interface DrawnName {
 	/** `iso_a2` of a country, or the name of a city. */

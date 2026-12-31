@@ -2,8 +2,10 @@
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import { openGlobe, overlaps, PARTS, stationsDrawn } from './globe.ts';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
 import { TILES_URL } from './tiles.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 const DISPLAY = '.globe section:has(table)';
 

@@ -4,7 +4,9 @@ import { expect, onTestFinished } from 'vitest';
 import { savedNetwork } from './fake-backend.ts';
 import { jump, stationsDrawn, type Place } from './globe.ts';
 import { startOffline } from './offline.ts';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 const SWITZERLAND: Place = [8.23, 46.8];
 
