@@ -42,6 +42,66 @@ export async function record(page: Page): Promise<() => Promise<Recording>> {
 	return () => page.evaluate(() => Reflect.get(window, 'recording') as Recording);
 }
 
+/**
+ * From now on the clock of the page goes by the frames: each comes 16 ms after the one before,
+ * however long the computer took to draw it. Speeds then depend only on what the globe does. On
+ * the real clock a frame bears the time at which the browser began with it, and shows a hand of some
+ * moments later or earlier. If the computer is busy, that is as much as the frames are apart.
+ *
+ * Holds for frames, timers and `performance.now()`, until the page is loaded again.
+ */
+export function steadyClock(page: Page): Promise<void> {
+	return page.evaluate(() => {
+		const real = {
+			frame: window.requestAnimationFrame.bind(window),
+			cancelFrame: window.cancelAnimationFrame.bind(window),
+			cancelTimer: window.clearTimeout.bind(window)
+		};
+		// Whole milliseconds, so that no rounding decides whether a time has come.
+		let now = Math.ceil(performance.now());
+		let last = 0;
+		let frames = new Map<number, FrameRequestCallback>();
+		const timers = new Map<number, { readonly at: number; readonly act: () => void }>();
+		// Below 0, unlike those that the browser gave before.
+		const add = <Item>(all: Map<number, Item>, item: Item) => {
+			all.set(--last, item);
+			return last;
+		};
+
+		performance.now = () => now;
+		Object.defineProperty(document.timeline, 'currentTime', { get: () => now });
+		window.requestAnimationFrame = (callback) => add(frames, callback);
+		window.cancelAnimationFrame = (id) => {
+			if (!frames.delete(id)) real.cancelFrame(id);
+		};
+		const setTimer = (act: (...given: unknown[]) => void, ms = 0, ...given: unknown[]) =>
+			add(timers, { at: now + ms, act: () => act(...given) });
+		window.setTimeout = setTimer as typeof window.setTimeout;
+		window.clearTimeout = ((id?: number) => {
+			if (!timers.delete(Number(id))) real.cancelTimer(id);
+		}) as typeof window.clearTimeout;
+
+		const goOn = () => {
+			real.frame(goOn);
+			now += 16;
+			const due = [...timers].filter(([, { at }]) => at <= now);
+			for (const [id, { act }] of due.toSorted(([, a], [, b]) => a.at - b.at)) {
+				// Not if another one has cancelled it.
+				if (timers.delete(id)) act();
+			}
+			const all = frames;
+			frames = new Map();
+			for (const callback of all.values()) callback(now);
+		};
+		real.frame(goOn);
+	});
+}
+
+/** Waits on the clock of the page. */
+export function pass(page: Page, ms: number): Promise<void> {
+	return page.evaluate((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)), ms);
+}
+
 export interface Gesture {
 	/** Where the hand presses, in pixels from the left and the top of the window. */
 	readonly from: Point;

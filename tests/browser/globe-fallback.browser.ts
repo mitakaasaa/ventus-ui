@@ -53,11 +53,14 @@ function tileJson(): Answer {
 }
 
 /** The TileJSON always answers. The tiles do while `works`, all with the same saved content. */
-function withTiles(works: () => boolean, otherwise: () => Answer | Promise<never>): Answers {
+function withTiles(
+	works: () => boolean,
+	otherwise: (address: string) => Answer | Promise<never>
+): Answers {
 	const saved = tiles.find(([address]) => String(address).endsWith('/1/1/0.pbf'))?.[1] as Answer;
 	return [
 		[TILES_URL, tileJson()],
-		[EVERY_TILE, () => (works() ? saved : otherwise())]
+		[EVERY_TILE, (address) => (works() ? saved : otherwise(address))]
 	];
 }
 
@@ -291,9 +294,15 @@ test.for<[string, () => Answer | Promise<never>]>([
 	'if moving the globe brings the first tile, those in view that %s are loaded too',
 	async ([, outcome], { startSite }) => {
 		let works = false;
+		/** The tiles that were asked for while the server did not work. */
+		const lost = new Set<string>();
+		const lose = (address: string) => {
+			lost.add(address.replace(/^.*\/(\d+\/\d+\/\d+)\.pbf$/, '$1'));
+			return outcome();
+		};
 		const page = await openGlobe(
 			await startSite(),
-			withTiles(() => works, outcome),
+			withTiles(() => works, lose),
 			{
 				answer: 1_000,
 				// No attempt comes to help.
@@ -301,8 +310,10 @@ test.for<[string, () => Answer | Promise<never>]>([
 			}
 		);
 		await expectOutlines(page);
-		await page.evaluate(() => window.__ventusMap?.jumpTo({ center: [45, 45], zoom: 4 }));
-		await page.evaluate(() => window.__ventusMap?.redraw());
+		// `void`: the answer to the test would otherwise be the whole map, which takes seconds to send.
+		await page.evaluate(() => {
+			void window.__ventusMap?.jumpTo({ center: [45, 45], zoom: 4 }).redraw();
+		});
 		const view = () =>
 			page.evaluate(
 				() =>
@@ -311,9 +322,16 @@ test.for<[string, () => Answer | Promise<never>]>([
 						.map(({ canonical: { z, x, y } }) => `${z}/${x}/${y}`) ?? []
 			);
 		const before = await view();
+		await expect
+			.poll(() => before.filter((tile) => !lost.has(tile)), { timeout: 10_000 })
+			.toEqual([]);
+		// The map has heard of the failures too. A tile without an answer never counts as loaded.
+		if (outcome !== never) {
+			await page.waitForFunction(() => window.__ventusMap?.isSourceLoaded('tiles'));
+		}
 
 		works = true;
-		await page.evaluate(() => window.__ventusMap?.jumpTo({ center: [15, 45] }));
+		await page.evaluate(() => void window.__ventusMap?.jumpTo({ center: [15, 45] }));
 
 		// Some tiles are new, and some are left over: else this would test nothing.
 		const after = await view();
