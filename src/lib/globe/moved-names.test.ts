@@ -6,45 +6,21 @@ import {
 	type SymbolLayerSpecification
 } from '@maplibre/maplibre-gl-style-spec';
 import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
-import type { AddProtocolAction } from 'maplibre-gl';
-import { readdirSync, readFileSync } from 'node:fs';
 import { PbfReader } from 'pbf';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { describe, expect, test } from 'vitest';
+import { savedTiles } from '../../../tests/saved-tiles';
 import countryLevels from './country-levels.json';
-import {
-	addMovedNames,
-	MOVED_COUNTRIES,
-	requestTile,
-	withMovedNames,
-	type CountryName
-} from './moved-names';
+import { MOVED_COUNTRIES, withMovedNames, type CountryName } from './moved-names';
 import { writeField } from './protobuf';
 import { globeStyle } from './style';
 
-const FIXTURES = new URL('../../../tests/fixtures/tiles/', import.meta.url);
-
-interface Tile {
-	readonly z: number;
-	readonly x: number;
-	readonly y: number;
-	readonly bytes: Uint8Array<ArrayBuffer>;
-}
-
-const saved: Tile[] = ['./', 'near/'].flatMap((folder) =>
-	readdirSync(new URL(folder, FIXTURES))
-		.filter((file) => file.endsWith('.pbf.gz'))
-		.map((file) => {
-			const [z = NaN, x = NaN, y = NaN] = file.split(/[-.]/).map(Number);
-			return { z, x, y, bytes: Bun.gunzipSync(readFileSync(new URL(folder + file, FIXTURES))) };
-		})
-);
+const saved = savedTiles();
 
 const moved = Object.entries<CountryName>(countryLevels).flatMap(([code, { moved: to }]) =>
 	to ? [{ code, ...to }] : []
 );
 
 const read = (bytes: Uint8Array) => new VectorTile(new PbfReader(bytes));
-const addressOf = ({ z, x, y }: Omit<Tile, 'bytes'>) => `https://tiles.test/v1/${z}/${x}/${y}.pbf`;
 
 function featuresOf(bytes: Uint8Array, layerName = 'place'): VectorTileFeature[] {
 	const layer = read(bytes).layers[layerName];
@@ -83,8 +59,6 @@ function isDrawn({ properties }: VectorTileFeature, zoom: number): boolean {
 
 const countriesDrawn = (bytes: Uint8Array, zoom: number) =>
 	featuresOf(bytes).filter((one) => one.properties.class === 'country' && isDrawn(one, zoom));
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe('a moved name', () => {
 	test('is written into the one tile of each level that has its place, from the first level on', () => {
@@ -238,102 +212,6 @@ describe('a tile with moved names', () => {
 		const bytes = broken(whole?.bytes ?? new Uint8Array());
 
 		expect(withMovedNames(bytes, { z: 0, x: 0, y: 0 })).toBe(bytes);
-	});
-});
-
-describe('the requests', () => {
-	const withName = { z: 0, x: 0, y: 0 };
-	/** In the Pacific, west of South America. */
-	const withoutName = { z: 5, x: 5, y: 20 };
-
-	test('only tiles that get a name are loaded in a different way', () => {
-		expect(requestTile(addressOf(withName), 'Tile')).toEqual({
-			url: `moved-names://${addressOf(withName)}`
-		});
-		expect(requestTile(addressOf(withoutName), 'Tile')).toBeUndefined();
-		expect(requestTile(addressOf(withName), 'Source')).toBeUndefined();
-		expect(requestTile('https://tiles.test/planet', 'Tile')).toBeUndefined();
-	});
-
-	test.each([
-		'https://tiles.openfreemap.org/planet/20261227_080001_pt/0/0/0.pbf',
-		'https://tiles.test/0/0/0',
-		'https://tiles.test/0/0/0@2x.mvt?key=1/2/3',
-		'http://127.0.0.1:3000/5/20/0/0/0.pbf'
-	])('the tile is read from the address %s', (address) => {
-		expect(requestTile(address, 'Tile')).toBeDefined();
-	});
-
-	class AJAXError extends Error {
-		constructor(
-			readonly status: number,
-			readonly statusText: string,
-			readonly url: string,
-			readonly body: Blob
-		) {
-			super(statusText);
-		}
-	}
-
-	/** Loads a tile as MapLibre does it, with this answer of the server. */
-	function load(answer: () => Promise<Response>, abort = new AbortController()) {
-		const fetching = vi.fn<(address: string, options: RequestInit) => Promise<Response>>(answer);
-		vi.stubGlobal('fetch', fetching);
-		const protocols = new Map<string, AddProtocolAction>();
-		addMovedNames({
-			addProtocol: (name, action) => void protocols.set(name, action),
-			AJAXError
-		});
-		const { url } = requestTile(addressOf(withName), 'Tile') ?? { url: '' };
-		const action = protocols.get(url.slice(0, url.indexOf('://')));
-		if (!action) throw new Error('nobody loads this address');
-		return { loaded: action({ url, headers: { Accept: 'x' } }, abort), fetching };
-	}
-
-	test('a tile comes from its own address and has the moved names', async () => {
-		const whole = saved.find(({ z }) => z === 0);
-		const { loaded, fetching } = load(() => Promise.resolve(new Response(whole?.bytes)));
-
-		const { data } = await loaded;
-
-		expect(fetching).toHaveBeenCalledOnce();
-		expect(fetching.mock.calls[0]).toMatchObject([
-			addressOf(withName),
-			{ headers: { Accept: 'x' } }
-		]);
-		const names = featuresOf(new Uint8Array(data as ArrayBuffer)).filter(
-			({ properties }) => properties.moved
-		);
-		expect(names.map(({ properties }) => properties.iso_a2)).toContain('ID');
-	});
-
-	test('a tile that the server does not have fails with its status, as without moved names', async () => {
-		const { loaded } = load(() => Promise.resolve(new Response('', { status: 404 })));
-
-		await expect(loaded).rejects.toMatchObject({ status: 404, url: addressOf(withName) });
-		await expect(loaded).rejects.toBeInstanceOf(AJAXError);
-	});
-
-	test('a server that cannot be reached is an error with the status 0', async () => {
-		const { loaded } = load(() => Promise.reject(new TypeError('NetworkError')));
-
-		await expect(loaded).rejects.toMatchObject({ status: 0, url: addressOf(withName) });
-	});
-
-	test('a request that is not needed any more is cancelled, which is no error of the server', async () => {
-		const abort = new AbortController();
-		const { loaded, fetching } = load(
-			() =>
-				new Promise((_, reject) => {
-					abort.signal.addEventListener('abort', () => reject(abort.signal.reason as Error));
-				}),
-			abort
-		);
-
-		abort.abort();
-
-		await expect(loaded).rejects.toMatchObject({ name: 'AbortError' });
-		expect(fetching.mock.calls[0]?.[1].signal).toBe(abort.signal);
 	});
 });
 

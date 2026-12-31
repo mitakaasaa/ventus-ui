@@ -1,6 +1,6 @@
 import { PbfReader } from 'pbf';
 import { describe, expect, test } from 'vitest';
-import { FieldReader, writeField, writeNumbers } from './protobuf';
+import { changeFields, FieldReader, readNumbers, writeField, writeNumbers } from './protobuf';
 
 /** The number, the content, the start and the end of each field. */
 function read(message: Uint8Array): (number | Uint8Array)[][] {
@@ -19,6 +19,40 @@ test('numbers are written as other programs read them', () => {
 	const reader = new PbfReader(Uint8Array.from(writeNumbers(NUMBERS)));
 
 	expect(NUMBERS.map(() => reader.readVarint())).toEqual(NUMBERS);
+});
+
+test('numbers are read as they were written', () => {
+	const bytes = Uint8Array.from(writeNumbers(NUMBERS));
+
+	expect(readNumbers(bytes)).toEqual(NUMBERS);
+	expect(readNumbers(new Uint8Array())).toEqual([]);
+	expect(() => readNumbers(bytes.subarray(0, -1))).toThrow('in the middle of a number');
+});
+
+test('only the fields that get a new content change', () => {
+	const message = Uint8Array.from([
+		...writeField(1, 'water'),
+		...writeField(5, 4096),
+		...writeField(2, [1, 2]),
+		...writeField(2, [3]),
+		...writeField(4, 'end')
+	]);
+	const long = Array.from({ length: 200 }, () => 7);
+
+	const changed = changeFields(message, ({ number, bytes }) =>
+		number === 2 && bytes.length === 2 ? Uint8Array.from(long) : undefined
+	);
+
+	expect(changed).toEqual(
+		Uint8Array.from([
+			...writeField(1, 'water'),
+			...writeField(5, 4096),
+			...writeField(2, long),
+			...writeField(2, [3]),
+			...writeField(4, 'end')
+		])
+	);
+	expect(changeFields(message, () => undefined)).toBeUndefined();
 });
 
 test('fields are read as they were written', () => {
