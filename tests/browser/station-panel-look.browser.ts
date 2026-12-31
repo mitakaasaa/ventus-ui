@@ -1,4 +1,5 @@
-// How the panel on the globe looks and where its parts are in a narrow window, on the built site.
+// How the panel on the globe looks, that it is always there, and where its parts are in a narrow
+// window, on the built site.
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import {
@@ -16,7 +17,7 @@ import {
 } from './globe.ts';
 import { atRest } from './hand.ts';
 import { FIRST_START, startFirefox, test } from './site.ts';
-import { TILES_URL } from './tiles.ts';
+import { savedTiles, TILES_URL } from './tiles.ts';
 
 test.beforeAll(startFirefox, FIRST_START);
 
@@ -48,6 +49,17 @@ function glasses(page: Page): Promise<string[]> {
 			.map((one) => one.classList[0] ?? one.tagName)
 	);
 }
+
+/** The radius of the corners of each glass. */
+const cornersOf = (page: Page, selectors: readonly string[]) =>
+	page.evaluate(
+		(all) =>
+			all.map((selector) => {
+				const one = document.querySelector(selector);
+				return one && getComputedStyle(one).borderRadius;
+			}),
+		selectors
+	);
 
 type Colour = readonly [red: number, green: number, blue: number];
 
@@ -89,6 +101,7 @@ test('the glass has an edge and a colour that stand out from land, sea and backg
 	const page = await openGlobe(await startSite({ network: await fiveAt(MIDDLE) }));
 	expect(await restAt(page, MIDDLE)).toEqual(FIVE);
 	expect(await glasses(page)).toEqual(['panel']);
+	expect(await cornersOf(page, ['.panel'])).toEqual(['12px']);
 	const { right, top } = await boxOf(page, '.panel');
 	/** Fills the globe with one colour, and returns what is beside, on and inside of the right edge. */
 	const across = async (colour: string, zoom: number) => {
@@ -132,6 +145,69 @@ test('the glass has an edge and a colour that stand out from land, sea and backg
 	}
 });
 
+/** Where the lines of a text are, without the empty room beside them. */
+const textBox = (page: Page, selector: string) =>
+	page.$eval(selector, (one) => {
+		const range = document.createRange();
+		range.selectNodeContents(one);
+		return range.getBoundingClientRect().toJSON() as DOMRect;
+	});
+
+test('the panel is in the same place while the stations load, when they are there, and without a globe', async ({
+	startSite
+}) => {
+	const site = await startSite({ behaviour: { kind: 'silent' } });
+	const place = { left: 20, right: 372, bottom: 780 };
+
+	const page = await site.open('/globe', { answers: await savedTiles() });
+	await page.waitForSelector('.scale [role=status]');
+	const loading = await boxOf(page, '.panel');
+	expect(loading).toMatchObject(place);
+	expect(loading.top).toBe((await boxOf(page, 'header')).bottom + 20);
+	await settle(page);
+	expect(await boxOf(page, '.panel')).toEqual(loading);
+
+	// The server of that site loads again only after a while, so another one gives the stations.
+	const ready = await startSite({ network: await fiveAt(MIDDLE) });
+	for (const [width, height] of [
+		[1280, 800],
+		[640, 640],
+		[360, 640]
+	] as const) {
+		for (const language of ['en', 'ru']) {
+			const name = `${width}, ${language}`;
+			const without = await ready.open('/globe', { width, height, language, webGl: false });
+			await without.waitForSelector('.globe [role=alert]');
+			await without.waitForSelector('.scale [role=img]');
+			if (width === 1280) expect(await boxOf(without, '.panel'), name).toEqual(loading);
+			const message = await textBox(without, '.globe [role=alert] span');
+			const credit = await boxOf(without, PARTS.credit);
+			const panel = await boxOf(without, width < 640 ? '.scale' : '.panel');
+			if (width < 640) expect(message.top, name).toBeGreaterThan(panel.bottom);
+			else expect(Math.min(message.left, credit.left), name).toBeGreaterThanOrEqual(panel.right);
+			expect(message.bottom, name).toBeLessThanOrEqual(credit.top);
+		}
+	}
+});
+
+test('at 640 × 640, the narrowest window with one panel, it covers no message, button or credit', async ({
+	startSite
+}) => {
+	const page = await openGlobe(await startSite({ network: await fiveAt(MIDDLE) }), {
+		...{ width: 640, height: 640 },
+		answers: [[TILES_URL, 'refused']],
+		// MapLibre writes the error as an object, of which the test sees no text.
+		expectedErrors: [/JSHandle@error/, /openfreemap/]
+	});
+	await page.waitForSelector(PARTS.message);
+
+	for (const language of ['ru', 'en']) {
+		await page.click(`header button[lang=${language}]`);
+		await settle(page);
+		expect(await overlaps(page, { ...PARTS, panel: '.panel' }), language).toEqual([]);
+	}
+});
+
 test.for(['en', 'ru'])(
 	'at 360 × 640 a tapped station is at the bottom, above the credit, and the globe between can be used (%s)',
 	async (language, { startSite }) => {
@@ -165,6 +241,7 @@ test.for(['en', 'ru'])(
 
 		expect(await shown(page)).toEqual(FIVE);
 		expect(await glasses(page)).toEqual(['scale', 'station']);
+		expect(await cornersOf(page, ['.scale', '.station'])).toEqual(['12px', '12px']);
 		const [scale, station] = [await boxOf(page, '.scale'), await boxOf(page, '.station')];
 		expect(scale).toMatchObject({ left: 0, width: 360, top: globe.top });
 		expect(station).toMatchObject({ left: 0, width: 360 });

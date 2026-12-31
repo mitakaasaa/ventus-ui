@@ -1,6 +1,6 @@
 <!--
-	The one panel on the globe, at the top left: what the points mean and, below, the chosen station.
-	In a window narrower than 640 pixels these are two, at the top and at the bottom of the globe.
+	The one panel on the globe, always there on the left from the top to the bottom: what the points mean
+	and, below, the chosen station. Only its content changes, never its place or size. In a window narrower than 640 pixels these are two, at the top and, only with a station, at the bottom.
 	While the stations load or fail, it says so. Its positioned parent must be as large as the map.
 -->
 <script lang="ts">
@@ -16,13 +16,15 @@
 		loading: NetworkState;
 		/** All stations at the chosen point. */
 		stations: Station[] | undefined;
+		/** Whether the globe is there, on which a station can be chosen. */
+		canChoose: boolean;
 		/** How much stays free at the bottom of a narrow window, in pixels. */
 		creditHeight: number;
 		onretry: () => void;
 		onclose: () => void;
 	}
 
-	let { loading, stations, creditHeight, onretry, onclose }: Props = $props();
+	let { loading, stations, canChoose, creditHeight, onretry, onclose }: Props = $props();
 
 	const language = getLanguage();
 	const t = $derived(stationTexts[language.current]);
@@ -39,13 +41,12 @@
 	`.panel` is the glass and scrolls. In a narrow one it is only the room for its two parts, which lets
 	every touch between them through to the globe.
 
-	The room below the wide one is for the message about the missing map and for the credit. The place of
-	the scroll bar is always kept free, or the scale would change its width with the station.
+	The place of the scroll bar is always kept free, or the scale would change its width with the station.
 -->
 <div
 	{@attach scrolledToTop}
 	style:--credit={`${creditHeight}px`}
-	class="panel absolute top-0 left-0 text-sm max-sm:pointer-events-none max-sm:bottom-0 max-sm:flex max-sm:w-full max-sm:flex-col max-sm:justify-between max-sm:gap-[min(6rem,18%)] max-sm:pb-[calc(var(--credit)+var(--spacing))] sm:max-h-[max(50%,calc(100%-9rem))] sm:w-88 sm:overflow-y-auto sm:overscroll-contain sm:glass"
+	class="panel absolute top-0 left-0 text-sm max-sm:pointer-events-none max-sm:bottom-0 max-sm:flex max-sm:w-full max-sm:flex-col max-sm:justify-between max-sm:gap-[min(6rem,18%)] max-sm:pb-[calc(var(--credit)+var(--spacing))] sm:inset-y-panel-gap sm:left-panel-gap sm:w-panel-width sm:overflow-y-auto sm:overscroll-contain sm:glass"
 >
 	<div
 		class="scale px-4 py-3 max-sm:pointer-events-auto max-sm:max-h-1/2 max-sm:shrink-0 max-sm:overflow-y-auto max-sm:overscroll-contain max-sm:glass"
@@ -53,7 +54,7 @@
 		{#if loading.kind === 'ready'}
 			{const { stations: all, read_at } = $derived(loading.network)}
 			<Legend count={all.length} readAt={read_at} />
-			{#if !stations}
+			{#if !stations && canChoose}
 				<p class="mt-3">{t.choose}</p>
 			{/if}
 		{:else if loading.kind === 'failed'}

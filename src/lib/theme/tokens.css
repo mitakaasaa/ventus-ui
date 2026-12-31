@@ -112,9 +112,16 @@
 	--color-alert: #ff9b42; /* warnings and errors only, always together with words or a sign */
 
 	/* Frosted glass, for what lies on the globe: see `glass` below. */
-	--color-glass: #18222de6; /* 90 % dense: text on it is readable without the blur too */
+	/* Its two layers together let 8 % through: text on it is readable without the blur too. */
+	--color-glass: #000000cc; /* darkens what is below */
+	--color-glass-tint: #69696999; /* the colour of the glass, upon that */
 	--color-glass-shine: #a9bcc9; /* its edges at the top and left, where the light falls on */
 	--color-glass-edge: #647888; /* its other edges */
+	/* The quiet colours are too dark for it, so these take their places on it. */
+	--color-glass-line: #78838b; /* line; line-strong becomes glass-shine */
+	--color-glass-text-muted: #becbd4;
+	--color-glass-accent-second: #d6c2ff;
+	--color-glass-alert: #ffbe85;
 	/* The blur costs drawing time in each frame of the globe. `none` removes it. */
 	--backdrop-glass: blur(6px);
 
@@ -137,9 +144,12 @@
 	--spacing: 0.25rem; /* the step of all distances: `p-4` is four steps */
 	--spacing-panel: 1rem; /* inside a panel or card */
 	--spacing-page: 1.5rem; /* between the content and the edge of the window */
+	--spacing-panel-gap: 1.25rem; /* around the panel on the globe: about 5 mm */
+	--spacing-panel-width: 22rem; /* of the panel on the globe */
 
 	--radius-control: 0.125rem; /* buttons, fields */
 	--radius-panel: 0.375rem; /* panels, cards */
+	--radius-glass: 0.75rem; /* glass on the globe */
 
 	/* Glow marks what is active or chosen. Quiet things do not glow. */
 	--shadow-glow: 0 0 0.75rem color-mix(in srgb, var(--color-accent) 40%, transparent); /* around a chosen or touched element */
@@ -156,9 +166,16 @@
 
 /* Never inside of another glass: each one is blurred anew in every frame that the globe draws below. */
 @utility glass {
+	--color-line: var(--color-glass-line);
+	--color-line-strong: var(--color-glass-shine);
+	--color-text-muted: var(--color-glass-text-muted);
+	--color-accent-second: var(--color-glass-accent-second);
+	--color-alert: var(--color-glass-alert);
 	border: 1px solid;
 	border-color: var(--color-glass-shine) var(--color-glass-edge) var(--color-glass-edge)
 		var(--color-glass-shine);
+	border-radius: var(--radius-glass);
 	background-color: var(--color-glass);
+	background-image: linear-gradient(var(--color-glass-tint), var(--color-glass-tint));
 	backdrop-filter: var(--backdrop-glass);
 }
