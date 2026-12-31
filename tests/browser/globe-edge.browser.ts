@@ -188,6 +188,8 @@ async function onlyLand(page: Page): Promise<void> {
 			if (id === 'land') map?.setPaintProperty(id, 'background-color', '#f00');
 			else map?.setLayoutProperty(id, 'visibility', 'none');
 		}
+		// The site switches the visibility of these names itself, but leaves their levels alone.
+		map?.setLayerZoomRange('continents', 24, 24);
 	});
 	await settle(page);
 }

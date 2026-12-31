@@ -28,6 +28,8 @@ async function watchRing(page: Page): Promise<() => Promise<Frame[]>> {
 		for (const { id } of map.getStyle().layers) {
 			if (id !== 'stations') map.setLayoutProperty(id, 'visibility', 'none');
 		}
+		// The site switches the visibility of these names itself, but leaves their levels alone.
+		map.setLayerZoomRange('continents', 24, 24);
 		map.setPaintProperty('stations', 'circle-color', '#ff0000');
 		map.setPaintProperty('stations', 'circle-radius', 8);
 		map.setPaintProperty('stations', 'circle-blur', 0);
