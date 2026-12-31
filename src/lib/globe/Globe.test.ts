@@ -72,9 +72,16 @@ vi.mock('$app/env/public', () => ({ PUBLIC_TILES_URL: 'https://tiles.test/planet
 let webGl: MockInstance<HTMLCanvasElement['getContext']>;
 
 beforeEach(() => {
-	// jsdom has no WebGL.
+	// jsdom has no WebGL, and no sizes of elements.
 	webGl = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
 	webGl.mockReturnValue({ getExtension: () => null } as never);
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+		}
+	);
 	vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn() }));
 	for (const name of tokenNames) document.documentElement.style.setProperty(`--${name}`, name);
 });

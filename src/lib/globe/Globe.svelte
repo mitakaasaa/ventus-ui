@@ -29,9 +29,11 @@
 	interface Props {
 		/** Called once, when sources and layers can be added. Does not wait for the tiles. */
 		onready?: (map: GlobeMap) => void;
+		/** To be read: how high the credit of the map is, in pixels. It is at the bottom and stays visible. */
+		creditHeight?: number;
 	}
 
-	let { onready }: Props = $props();
+	let { onready, creditHeight = $bindable(0) }: Props = $props();
 
 	const language = getLanguage();
 	const t = $derived(globeTexts[language.current]);
@@ -254,6 +256,7 @@
 			{/if}
 		</div>
 		<p
+			bind:offsetHeight={creditHeight}
 			class="pointer-events-auto self-end bg-background/80 px-3 py-1 text-right text-sm text-text-muted"
 		>
 			{t.mapFrom}
