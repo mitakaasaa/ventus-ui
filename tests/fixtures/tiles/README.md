@@ -28,6 +28,18 @@ The folder `near/` was fetched on 2026-12-30 from the same version of the tiles,
 | `10-547-380.pbf.gz` | `10/547/380.pbf` | Rome and the Vatican |
 | `6-45-31.pbf.gz` | `6/45/31.pbf` | the Maldives and the south of India |
 | `5-0-17.pbf.gz` | `5/0/17.pbf` | Fiji, east of 180° |
+| `2-0-3.pbf.gz` | `2/0/3.pbf` | 180°, east side: Antarctica, whose coast is at 84.35° south here |
+| `2-3-3.pbf.gz` | `2/3/3.pbf` | 180°, west side: Antarctica |
+| `3-0-4.pbf.gz` | `3/0/4.pbf` | 180°, east side: Fiji and the sea to 41° south |
+| `3-7-4.pbf.gz` | `3/7/4.pbf` | 180°, west side: Fiji and the sea to 41° south |
+| `4-0-3.pbf.gz` | `4/0/3.pbf` | 180°, east side: Wrangel Island and the north of Chukotka |
+| `4-15-3.pbf.gz` | `4/15/3.pbf` | 180°, west side: Wrangel Island and the north of Chukotka |
+| `4-0-15.pbf.gz` | `4/0/15.pbf` | 180°, east side: Antarctica |
+| `5-31-17.pbf.gz` | `5/31/17.pbf` | 180°, west side: Fiji |
+| `5-0-31.pbf.gz` | `5/0/31.pbf` | 180°, east side: Antarctica |
+| `5-31-31.pbf.gz` | `5/31/31.pbf` | 180°, west side: Antarctica |
+| `6-0-54.pbf.gz` | `6/0/54.pbf` | 180°, east side: the edge of the Ross Ice Shelf at 77.7° south |
+| `6-63-54.pbf.gz` | `6/63/54.pbf` | 180°, west side: the edge of the Ross Ice Shelf |
 | `7-0-26.pbf.gz` | `7/0/26.pbf` | 180°: Wrangel Island |
 | `7-0-27.pbf.gz` | `7/0/27.pbf` | 180°: Wrangel Island and the coast of Chukotka |
 | `7-0-29.pbf.gz` | `7/0/29.pbf` | 180°: Chukotka |
@@ -51,7 +63,7 @@ This is what the saved tiles allow, not a bug of the globe. Around Switzerland t
 | 9 | 7.73° to 8.44° east, 46.6° to 47.0° north: no border there | from level 8, 7 or 6, whichever area is the first to contain it |
 | 10 | 8.09° to 8.44° east, 46.6° to 46.8° north: no border there | from level 9, 8, 7 or 6, in the same way |
 
-So at levels 9 and 10 every Swiss border that is seen is enlarged, from level 8 at best. No Swiss border is enlarged from level 2 at levels 3 to 10. Other countries come from the same areas: outside the area of level 3 from level 2 (`2-2-1.pbf.gz`), and outside of that from level 1. The other places in `near/` are exact in the same way, only inside their own tile.
+So at levels 9 and 10 every Swiss border that is seen is enlarged, from level 8 at best. No Swiss border is enlarged from level 2 at levels 3 to 10. Other countries, except those near 180°, come from the same areas: outside the area of level 3 from level 2 (`2-2-1.pbf.gz`), and outside of that from level 1. The other places in `near/` are exact in the same way, only inside their own tile.
 
 ## Rights to the data
 
