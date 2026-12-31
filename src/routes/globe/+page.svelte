@@ -33,21 +33,20 @@
 	});
 </script>
 
-<!-- The layout stretches this over the rest of the window. -->
-<div class="relative">
+<!-- The layout stretches this over the rest of the window. What the globe says is beside the panel. -->
+<div class="relative sm:[--covered-left:calc(var(--spacing-panel-gap)+var(--spacing-panel-width))]">
 	<h1 class="sr-only">{sectionNames[language.current].globe}</h1>
 	<Globe onready={(created) => (map = created)} bind:creditHeight />
 
 	{#if map && chooser?.chosen}
 		<StationMark {map} place={chooser.chosen} />
 	{/if}
-	{#if !network || map}
-		<StationPanel
-			loading={loader.state}
-			stations={chooser?.chosen?.stations}
-			{creditHeight}
-			onretry={() => loader.start()}
-			onclose={() => chooser?.close()}
-		/>
-	{/if}
+	<StationPanel
+		loading={loader.state}
+		stations={chooser?.chosen?.stations}
+		canChoose={map !== undefined}
+		{creditHeight}
+		onretry={() => loader.start()}
+		onclose={() => chooser?.close()}
+	/>
 </div>
