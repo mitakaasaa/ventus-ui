@@ -193,7 +193,8 @@ async function expectSea(
 		const where = `${latitude}°, level ${zoom}${nearEdge ? ', near the edge' : ''}`;
 		expect(covered).toHaveLength(2 * reach + 1);
 		const wrong = covered.filter((pixel, x) => {
-			if (difference(pixel, sea) <= 3) return false;
+			// Drawing on the processor rounds by 1. Too thin a cover lets 3 or 4 through at 70° south.
+			if (difference(pixel, sea) <= 2) return false;
 			const mayStay = nearEdge && zoom < 3 && x < reach;
 			return !mayStay || difference(pixel, bare[x] ?? []) > 0;
 		});

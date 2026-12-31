@@ -161,8 +161,9 @@ const SEA_BELOW_FIJI = [
  * Strips of sea along 180° for one level of the tiles. They are a quarter of a pixel wide on each
  * side, and end as far from the coasts, so that they touch no land; this doubles until the next level.
  * Where they look narrower, near the edge of the globe and the south pole, their outlines cover: these
- * always have the width of a coast. An outline is half transparent at its sides, so each strip is
- * there several times.
+ * always have the width of a coast. An outline is half transparent at its sides, so one lets coast
+ * through where 180° runs between two pixels: with 3 outlines on each other some 5% of it was seen
+ * near Antarctica, with 5 at most 3%.
  *
  * Above level 1 this is for tiles of level 1 that are enlarged until better ones are there. Their slit
  * is up to 0.04° east of 180°. The strip covers that too: the nearest land in the east is Scott Island,
@@ -191,7 +192,7 @@ function dateLine(level: number) {
 		properties: { level },
 		geometry: {
 			type: 'MultiPolygon' as const,
-			coordinates: Array.from({ length: 3 }, () => strips).flat()
+			coordinates: Array.from({ length: 5 }, () => strips).flat()
 		}
 	};
 }
