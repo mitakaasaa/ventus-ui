@@ -49,6 +49,12 @@ class FakeMap {
 	getCanvas() {
 		return this.#canvas;
 	}
+	getCenter() {
+		return { lng: 5, lat: 48 };
+	}
+	getZoom() {
+		return 1;
+	}
 	getPixelRatio() {
 		return this.options.pixelRatio;
 	}
