@@ -1,6 +1,8 @@
 import { expect } from 'vitest';
 import { savedNetwork, type Row } from './fake-backend.ts';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 /** The fields that have a value. */
 function pick(row: Row | undefined, names: readonly string[]): Record<string, unknown> {

@@ -4,7 +4,9 @@ import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import { savedNetwork } from './fake-backend.ts';
 import { openGlobe, settle, type Place } from './globe.ts';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 interface View {
 	readonly center: Place;

@@ -1,6 +1,8 @@
 // The helper itself. What must make a test fail is in nested/, run by runs.browser.ts.
 import { expect } from 'vitest';
-import { test, webGl2Version } from './site.ts';
+import { FIRST_START, startFirefox, test, webGl2Version } from './site.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 test('a page has the chosen language and size, and knows that it is tested', async ({
 	startSite

@@ -6,7 +6,9 @@ import countryLevels from '../../src/lib/globe/country-levels.json' with { type:
 import type { CountryName } from '../../src/lib/globe/moved-names.ts';
 import { measureText, project, readPoints, type Box } from '../../scripts/country-levels.ts';
 import { jump, openGlobe, type Place } from './globe.ts';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 /** Countries whose names have one to three lines, from the most southern to the most northern. */
 const COUNTRIES = ['ZA', 'CD', 'CF', 'AE', 'EG', 'US', 'KP', 'FR', 'GB', 'RU'];

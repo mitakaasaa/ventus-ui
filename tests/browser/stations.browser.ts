@@ -11,8 +11,10 @@ import {
 	stationsDrawn,
 	type Place
 } from './globe.ts';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
 import { savedTiles, TILES_URL } from './tiles.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 /** The stations that MapLibre finds where this place is on the screen, with their colours. */
 function found(page: Page, [lng, lat]: Place): Promise<{ station: string; colour: string }[]> {

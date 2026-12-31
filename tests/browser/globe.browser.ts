@@ -4,8 +4,10 @@ import { LABEL_LAYERS } from '../../src/lib/globe/style.ts';
 import { globeRadius } from '../../src/lib/globe/view.ts';
 import { openGlobe, settle } from './globe.ts';
 import { turn } from './hand.ts';
-import { test } from './site.ts';
+import { FIRST_START, startFirefox, test } from './site.ts';
 import { savedTiles, TILES_URL } from './tiles.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 let tiles: Awaited<ReturnType<typeof savedTiles>>;
 beforeAll(async () => {
