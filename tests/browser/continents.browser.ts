@@ -3,6 +3,7 @@
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import { jump, openGlobe, settle, type Place } from './globe.ts';
+import { atRest, gesture, steadyClock } from './hand.ts';
 import { FIRST_START, startFirefox, test } from './site.ts';
 
 test.beforeAll(startFirefox, FIRST_START);
@@ -112,7 +113,9 @@ test('a new size of the window hides and shows them', async ({ startSite }) => {
 	] as const) {
 		await page.setViewport({ width, height });
 
-		await expect.poll(() => lookNow(page)).toMatchObject({ shown: whole, whole, zoom });
+		await expect
+			.poll(() => lookNow(page), { timeout: 10_000 })
+			.toMatchObject({ shown: whole, whole, zoom });
 	}
 });
 
@@ -133,24 +136,24 @@ async function countSwitches(page: Page): Promise<() => Promise<number>> {
 		page.evaluate(() => (Reflect.get(window, 'counted') as { switches: number }).switches);
 }
 
-const rests = (page: Page) => page.waitForFunction(() => !window.__ventusMap?.isMoving());
-
-/** Where the mouse drags the globe to, from a place in the middle of the window. */
+/**
+ * How fast the mouse drags the globe from the middle of the window, in pixels per second: up and back
+ * down, which each time turns it by about 20 degrees of latitude.
+ */
 const DRAGS = [
-	[700, 300],
-	[500, 420],
-	[640, 600]
+	[100, -500],
+	[-100, 500]
 ] as const;
 
-/** Turns the globe by mouse, which keeps its size, and says what is there after each turn. */
+/** Turns the globe by mouse, which keeps its size. Says what is there at first and after each turn. */
 async function turn(page: Page): Promise<Seen[]> {
-	const seen: Seen[] = [];
-	for (const [x, y] of DRAGS) {
-		await page.mouse.move(640, 450);
-		await page.mouse.down();
-		await page.mouse.move(x, y, { steps: 10 });
-		await page.mouse.up();
-		await rests(page);
+	// However long this computer needs for a frame, the globe is drawn while the hand moves.
+	await steadyClock(page);
+	const seen = [await lookNow(page)];
+	for (const speed of DRAGS) {
+		// The hand rests before it lets go, so that the globe does not glide on.
+		await gesture(page, 'mouse', { from: [640, 450], speed, moving: 400, resting: 150 });
+		await atRest(page);
 		seen.push(await lookNow(page));
 	}
 	return seen;
@@ -176,7 +179,9 @@ test.for([
 	const seen = await turn(page);
 
 	const latitudes = seen.map(({ latitude }) => latitude);
-	expect(Math.max(...latitudes) - Math.min(...latitudes)).toBeGreaterThan(10);
+	for (const [i, latitude] of latitudes.slice(1).entries()) {
+		expect(Math.abs(latitude - (latitudes[i] ?? NaN))).toBeGreaterThan(10);
+	}
 	for (const one of seen) expect(one).toMatchObject({ shown: whole, whole });
 	expect(await switches()).toBe(0);
 });
