@@ -76,7 +76,7 @@ test('the saved tiles from nearby are only among the answers if a test asks for 
 
 	// With the TileJSON.
 	expect(await count()).toBe(7);
-	expect(await count({ near: true })).toBe(7 + 19);
+	expect(await count({ near: true })).toBe(7 + 31);
 });
 
 test('the tiles from nearby are small enough and all described', async () => {
@@ -86,7 +86,7 @@ test('the tiles from nearby are small enough and all described', async () => {
 	);
 	const readme = await Bun.file(`${TILES}README.md`).text();
 
-	expect(files).toHaveLength(19);
+	expect(files).toHaveLength(31);
 	expect(sizes.reduce((sum, size) => sum + size)).toBeLessThanOrEqual(8_000_000);
 	expect(files.filter((file) => !readme.includes(`\`${file}\``))).toEqual([]);
 });

@@ -1,3 +1,6 @@
+/** The highest zoom level of the globe. */
+export const MAX_ZOOM = 12;
+
 /** The middle of the first view, as longitude and latitude: Europe, with a part of Canada in sight. */
 export const FIRST_CENTER: [number, number] = [5, 48];
 
