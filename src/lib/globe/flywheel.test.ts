@@ -178,7 +178,7 @@ describe('a glide', () => {
 	});
 });
 
-describe('the speed of a hand', () => {
+describe('a hand that lets go', () => {
 	/** A hand that moves evenly to the right from time 0 on, with one event each 10 milliseconds. */
 	function moving(speed: number, ms: number): Hand {
 		const hand = new Hand(new Point(0, 0), 0);
@@ -186,31 +186,57 @@ describe('the speed of a hand', () => {
 		return hand;
 	}
 
-	test('is that of its last movement', () => {
+	test('pushes while it moves, also just after it has turned back', () => {
 		const hand = moving(1_000, 200);
-		expect(hand.speed(204).x).toBeCloseTo(1);
-		// It has turned back since then.
+		expect(hand.pushes(204)).toBe(true);
 		for (let at = 210; at <= 260; at += 10) hand.moveTo(new Point(200 - (at - 200) * 2, 0), at);
-		expect(hand.speed(262).x).toBeCloseTo(-2);
+		expect(hand.pushes(262)).toBe(true);
 	});
 
-	test('fades while it rests, and is nothing after 100 ms', () => {
-		const left = [220, 240, 260, 280, 300, 400].map((at) => moving(1_000, 200).speed(at).x);
-		expect(left[0]).toBeCloseTo(1);
-		expect(left).toEqual(left.toSorted((a, b) => b - a));
-		expect(left.slice(-2)).toEqual([0, 0]);
+	test('no longer pushes after a rest of 100 ms', () => {
+		const pushes = [220, 260, 299, 300, 400].map((at) => moving(1_000, 200).pushes(at));
+		expect(pushes).toEqual([true, true, true, false, false]);
 	});
 
-	test('is nothing while it only trembles', () => {
+	test('does not push while it only trembles', () => {
 		const hand = moving(1_000, 200);
 		for (let at = 210; at <= 320; at += 10) hand.moveTo(new Point(200 + ((at / 10) % 3), 0), at);
-		expect(hand.speed(322).mag()).toBe(0);
+		expect(hand.pushes(322)).toBe(false);
 	});
 
-	test('is not endless after events at the same time', () => {
+	test('does not push after 50 ms in the same place, although events still come', () => {
+		const hand = moving(1_000, 200);
+		for (let at = 210; at <= 260; at += 10) hand.moveTo(new Point(200, 0), at);
+		expect(hand.pushes(262)).toBe(false);
+	});
+
+	/** A hand whose events pause for 60 ms and then say twice in a row that it is 90 pixels further. */
+	function repeating(repeatedAfter: number): Hand {
+		const hand = moving(1_500, 100);
+		hand.moveTo(new Point(240, 0), 160);
+		hand.moveTo(new Point(240, 0), 160 + repeatedAfter);
+		return hand;
+	}
+
+	test('pushes when its last event only repeats a movement that came after a pause', () => {
+		for (const after of [0, 5, 50]) expect(repeating(after).pushes(214), `${after}`).toBe(true);
+	});
+
+	test('does not push 100 ms after a movement, although its last event repeats it later', () => {
+		expect(repeating(50).pushes(259)).toBe(true);
+		expect(repeating(50).pushes(260)).toBe(false);
+	});
+
+	test('does not push when it was in the same place before the pause too', () => {
+		const hand = moving(1_000, 100);
+		for (const at of [160, 165]) hand.moveTo(new Point(100, 0), at);
+		expect(hand.pushes(169)).toBe(false);
+	});
+
+	test('pushes also after events at the same time', () => {
 		const hand = new Hand(new Point(0, 0), 5);
 		hand.moveTo(new Point(80, 0), 5);
-		expect(hand.speed(5).x).toBe(5);
+		expect(hand.pushes(5)).toBe(true);
 	});
 });
 
@@ -223,7 +249,7 @@ class FakeMap {
 	readonly listeners = new Set<string>();
 	flywheel:
 		(Handler & { renderFrame(event: { timeStamp: number }): HandlerResult | void }) | undefined;
-	/** Whether the last answer of the flywheel asked for another frame. */
+	/** Whether the flywheel has asked for a frame that is not drawn yet. */
 	wantsFrame = false;
 
 	readonly _handlerManager = {
@@ -259,7 +285,7 @@ class FakeMap {
 
 	/** Takes an answer of the flywheel as MapLibre does. */
 	take(result: HandlerResult | void): void {
-		this.wantsFrame = result?.needsRenderFrame === true;
+		if (result?.needsRenderFrame) this.wantsFrame = true;
 		if (result?.panDelta) this.center = this.unproject(new Point(640, 400).sub(result.panDelta));
 	}
 }
@@ -268,10 +294,9 @@ describe('a globe in the hand', () => {
 	beforeEach(() => vi.useFakeTimers({ now: 0 }));
 	afterEach(() => vi.useRealTimers());
 
-	function start({ heavy = false, reducedMotion = false } = {}) {
+	function start({ reducedMotion = false } = {}) {
 		const map = new FakeMap();
 		const flywheel = startFlywheel(map as unknown as GlobeMap, {
-			heavy,
 			reducedMotion: () => reducedMotion
 		});
 		const handler = map.flywheel;
@@ -290,6 +315,7 @@ describe('a globe in the hand', () => {
 			for (const end = performance.now() + ms; performance.now() < end;) {
 				vi.advanceTimersByTime(16);
 				if (!map.wantsFrame) continue;
+				map.wantsFrame = false;
 				map.take(handler.renderFrame({ timeStamp: performance.now() }));
 				drawn++;
 			}
@@ -318,18 +344,8 @@ describe('a globe in the hand', () => {
 		return { map, flywheel, handler, frames, press, move, release, pull, touch, turned };
 	}
 
-	test('follows the hand directly, and draws nothing while the hand rests', () => {
+	test('follows with a delay, catches up while the hand rests, and then draws nothing', () => {
 		const { flywheel, handler, frames, pull, turned } = start();
-		pull();
-
-		expect(turned()).toBeCloseTo(160);
-		expect(frames(1_000)).toBeLessThanOrEqual(1);
-		expect(handler.isActive()).toBe(true);
-		expect([flywheel.held, flywheel.restsIn]).toEqual([true, 0]);
-	});
-
-	test('with a delay it follows, and catches up while the hand rests', () => {
-		const { handler, frames, pull, turned } = start({ heavy: true });
 		pull();
 		expect(turned()).toBeGreaterThan(30);
 		expect(turned()).toBeLessThan(100);
@@ -338,10 +354,11 @@ describe('a globe in the hand', () => {
 		expect(turned()).toBeCloseTo(160);
 		expect(frames(1_000)).toBe(0);
 		expect(handler.isActive()).toBe(true);
+		expect([flywheel.held, flywheel.restsIn]).toEqual([true, 0]);
 	});
 
-	test.for([false, true])('says how long it will still turn, heavy: %s', (heavy) => {
-		const { flywheel, handler, frames, pull, release, turned } = start({ heavy });
+	test('says how long it will still turn', () => {
+		const { flywheel, handler, frames, pull, release, turned } = start();
 		expect([flywheel.held, flywheel.restsIn]).toEqual([false, 0]);
 		pull();
 		release();
@@ -361,16 +378,11 @@ describe('a globe in the hand', () => {
 		expect(frames(1_000)).toBe(0);
 	});
 
-	test.for([
-		['mouse', false],
-		['mouse', true],
-		['finger', false],
-		['finger', true]
-	] as const)(
-		'a strong push turns it for 3 to 8 seconds, also the hardest: by %s, heavy: %s',
-		([pointer, heavy]) => {
+	test.for(['mouse', 'finger'] as const)(
+		'a strong push turns it for 3 to 8 seconds, also the hardest: by %s',
+		(pointer) => {
 			for (const pixels of [24, 200]) {
-				const { flywheel, frames, press, move, release, touch } = start({ heavy });
+				const { flywheel, frames, press, move, release, touch } = start();
 				const at = (i: number) => 500 + pixels * i;
 				if (pointer === 'mouse') press(at(0));
 				else touch('touchstart', [at(0)]);
@@ -388,10 +400,21 @@ describe('a globe in the hand', () => {
 		}
 	);
 
-	test('after a rest of 100 ms it is not pushed', () => {
+	test('glides after a strong push whose last event came twice after a pause', () => {
+		const { flywheel, frames, pull, move, release } = start();
+		pull();
+		// The computer was busy for a moment.
+		frames(64);
+		move(780);
+		move(780);
+		release();
+		expect(flywheel.restsIn).toBeGreaterThanOrEqual(3_000);
+	});
+
+	test('that has caught up with a resting hand stays where it is let go', () => {
 		const { flywheel, handler, frames, pull, release, turned } = start();
 		pull();
-		frames(100);
+		frames(1_500);
 		release();
 
 		expect(flywheel.restsIn).toBe(0);
@@ -401,7 +424,7 @@ describe('a globe in the hand', () => {
 	});
 
 	test('that has not caught up yet stops within 100 ms after a rest, also far behind', () => {
-		const { flywheel, frames, press, move, release, turned } = start({ heavy: true });
+		const { flywheel, frames, press, move, release, turned } = start();
 		press();
 		move(900);
 		frames(110);
@@ -442,18 +465,19 @@ describe('a globe in the hand', () => {
 		const north = () => map.project({ lng: 0, lat: 0 }).y - 400;
 		map.center = { lng: 0, lat: 70 };
 		press();
+		let [last, before] = [0, north()];
 		for (let i = 1; i <= 10; i++) {
 			move(500, {}, 400 + 8 * i);
 			frames(16);
+			[last, before] = [north() - before, north()];
 		}
 		// What MapLibre answers when the next pull would pass the pole: the pole is in the middle at once.
 		map.calculateAnchoredCameraOptions = () => ({ center: { lng: 0, lat: 90 } });
-		const before = north();
 		release();
 		frames(16);
-		// 8 pixels in each frame so far. The pole is 34 pixels away.
-		expect(north() - before).toBeGreaterThan(4);
-		expect(north() - before).toBeLessThanOrEqual(8);
+		// The pole is many times as far away as the last frame has moved it.
+		expect(north() - before).toBeGreaterThan(last / 2);
+		expect(north() - before).toBeLessThanOrEqual(last);
 	});
 
 	test('a press that trembles is no turn', () => {
@@ -466,10 +490,11 @@ describe('a globe in the hand', () => {
 		expect(turned()).toBe(0);
 	});
 
-	test.for([false, true])('does not move by itself with reduced motion, heavy: %s', (heavy) => {
-		const { flywheel, frames, pull, release, turned } = start({ heavy, reducedMotion: true });
+	test('with reduced motion follows the hand directly and does not move by itself', () => {
+		const { flywheel, frames, pull, release, turned } = start({ reducedMotion: true });
 		pull();
 		expect(turned()).toBeCloseTo(160);
+		expect(frames(1_000)).toBeLessThanOrEqual(1);
 		release();
 
 		expect(flywheel.restsIn).toBe(0);
@@ -477,7 +502,7 @@ describe('a globe in the hand', () => {
 		expect(turned()).toBeCloseTo(160);
 	});
 
-	test('is let go without a push when the hand is lost', () => {
+	test('stops within 100 ms when the hand is lost', () => {
 		const lost = {
 			'the window loses the focus': ({ handler }) => handler.reset(),
 			'a move without a button': ({ move }) => move(700, { buttons: 0 }),
@@ -487,10 +512,11 @@ describe('a globe in the hand', () => {
 			const one = start();
 			one.pull();
 			lose(one);
-			expect([one.flywheel.held, one.flywheel.restsIn], name).toEqual([false, 0]);
-			one.frames(100);
+			expect(one.flywheel.held, name).toBe(false);
+			expect(one.flywheel.restsIn, name).toBeLessThanOrEqual(100);
+			one.frames(112);
 			expect(one.handler.isActive(), name).toBe(false);
-			expect(one.turned(), name).toBeCloseTo(160);
+			expect(one.turned(), name).toBeLessThan(160);
 		}
 	});
 
@@ -507,13 +533,18 @@ describe('a globe in the hand', () => {
 		touch('touchstart', [500]);
 		touch('touchmove', [520]);
 		frames(16);
-		expect(turned()).toBeCloseTo(20);
+		const alone = turned();
+		expect(alone).toBeLessThan(5);
 
+		// The globe still goes to where the first finger has pulled it.
 		touch('touchstart', [520, 800]);
 		frames(16);
+		expect(turned()).toBeGreaterThan(alone);
+		expect(turned()).toBeLessThan(10);
+		frames(1_000);
 		expect(turned()).toBeCloseTo(20);
 		touch('touchmove', [530, 810]);
-		frames(16);
+		frames(1_000);
 		expect(turned()).toBeCloseTo(30);
 
 		touch('touchend', [530]);
@@ -523,7 +554,8 @@ describe('a globe in the hand', () => {
 			touch('touchmove', [x]);
 			frames(16);
 		}
-		expect(turned()).toBeCloseTo(100);
+		expect(turned()).toBeGreaterThan(50);
+		expect(turned()).toBeLessThan(100);
 		touch('touchend', []);
 		expect(flywheel.held).toBe(false);
 		expect(flywheel.restsIn).toBeGreaterThan(1_000);
@@ -537,7 +569,7 @@ describe('a globe in the hand', () => {
 			frames(16);
 		}
 		touch('touchend', []);
-		expect(flywheel.restsIn).toBe(0);
+		expect(flywheel.restsIn).toBeLessThanOrEqual(100);
 	});
 
 	test('a stopped flywheel is at rest and no longer listens', () => {

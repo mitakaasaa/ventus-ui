@@ -23,21 +23,15 @@ import { savedTiles } from './tiles.ts';
 
 test.beforeAll(startFirefox, FIRST_START);
 
-type Grab = 'direct' | 'heavy';
-const GRABS: readonly Grab[] = ['direct', 'heavy'];
-const HANDS = GRABS.flatMap((grab) =>
-	(['mouse', 'finger'] as const).map((pointer): [Grab, Pointer] => [grab, pointer])
-);
-
 /** 1,600 pixels per second to the right, over the middle of the globe. */
 const STRONG: Gesture = { from: [440, 430], speed: [1_600, 0], moving: 250 };
 const START: Place = [5, 20];
 /** A glide takes seconds, and most tests need several. */
 const slow = { timeout: 120_000 };
 
-function open(site: Site, grab: Grab, pointer: Pointer = 'mouse'): Promise<Page> {
+function open(site: Site, pointer: Pointer = 'mouse'): Promise<Page> {
 	const input = pointer === 'finger' ? 'touch' : 'mouse';
-	return openGlobe(site, { input }, `/globe?debug&grab=${grab}`);
+	return openGlobe(site, { input }, '/globe?debug');
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -131,11 +125,11 @@ function expectSamePlace(one: Place, other: Place): void {
 /** The display of ?debug, where the last line says how long the globe has moved. */
 const DISPLAY = '.globe section:has(table)';
 
-test.for(GRABS)(
-	'a strong push glides for 3 to 8 seconds, a weak one shorter, and then nothing is drawn (%s)',
+test(
+	'a strong push glides for 3 to 8 seconds, a weak one shorter, and then nothing is drawn',
 	slow,
-	async (grab, { startSite }) => {
-		const page = await open(await startSite(), grab);
+	async ({ startSite }) => {
+		const page = await open(await startSite());
 		await jump(page, START);
 		await page.click(`${DISPLAY} button`);
 		const strong = await push(page, 'mouse', STRONG);
@@ -163,11 +157,11 @@ test.for(GRABS)(
 	}
 );
 
-test.for(HANDS)(
-	'after a push the globe glides on until a press, and after a rest it does not (%s, %s)',
+test.for(['mouse', 'finger'] as const)(
+	'after a push the globe glides on until a press, and after a rest it does not (%s)',
 	slow,
-	async ([grab, pointer], { startSite }) => {
-		const page = await open(await startSite(), grab, pointer);
+	async (pointer, { startSite }) => {
+		const page = await open(await startSite(), pointer);
 		await steadyClock(page);
 		await jump(page, START);
 		// Otherwise a finger would also scroll the page.
@@ -190,7 +184,7 @@ test.for(HANDS)(
 		// To the right: the globe shows what is further west.
 		for (const { east } of strong.after) expect(east).toBeLessThanOrEqual(0.01);
 		for (const { bearing } of strong.frames) expect(bearing).toBe(0);
-		// Only the last frames: with a delay the globe is still getting faster when it is let go.
+		// Only the last frames: the globe is still getting faster when it is let go.
 		const held = mean(strong.before.slice(-2));
 		const first = mean(strong.after.slice(0, 2));
 		expect(first / held).toBeGreaterThan(0.7);
@@ -206,8 +200,6 @@ test.for(HANDS)(
 			expectOneMovement(rested);
 			expectNoFaster(rested.after);
 			expect(rested.glided).toBeLessThanOrEqual(100);
-			// Without a delay at most the last way of the hand is still to be drawn.
-			if (grab === 'direct') expect(rested.moving.length).toBeLessThanOrEqual(1);
 		}
 
 		await jump(page, START);
@@ -253,48 +245,44 @@ describe('a zoom while the globe glides', () => {
 		}
 	}
 
-	test.for(GRABS)(
-		'makes no jump by wheel, button or key (%s)',
-		slow,
-		async (grab, { startSite }) => {
-			const page = await open(await startSite(), grab);
-			for (const [name, zoom] of Object.entries(zooms)) {
-				await jump(page, START, 2);
-				await page.focus('canvas');
-				let letGoAt = 0;
-				const all = await during(page, async () => {
-					letGoAt = (await gesture(page, 'mouse', STRONG)).at;
-					await wait(300);
-					await zoom(page);
-				});
+	test('makes no jump by wheel, button or key', slow, async ({ startSite }) => {
+		const page = await open(await startSite());
+		for (const [name, zoom] of Object.entries(zooms)) {
+			await jump(page, START, 2);
+			await page.focus('canvas');
+			let letGoAt = 0;
+			const all = await during(page, async () => {
+				letGoAt = (await gesture(page, 'mouse', STRONG)).at;
+				await wait(300);
+				await zoom(page);
+			});
 
-				expectNoJump(all, letGoAt);
-				const [first, last] = [all.frames[0], all.frames.at(-1)];
-				expect(Math.abs((last?.zoom ?? NaN) - (first?.zoom ?? NaN)), name).toBeGreaterThan(0.2);
-				expect(all.started, name).toBe(all.ended);
-				expect(await isMoving(page), name).toBe(false);
-			}
-
-			// At the highest level there is nothing to zoom. There the map is flat, and moved in another way.
-			for (const name of ['wheel', 'key'] as const) {
-				await jump(page, START, 12);
-				await page.focus('canvas');
-				let letGoAt = 0;
-				const all = await during(page, async () => {
-					letGoAt = (await gesture(page, 'mouse', STRONG)).at;
-					await wait(300);
-					await zooms[name]?.(page);
-				});
-				const after = all.steps.filter(({ at }) => at > letGoAt);
-				expectNoFaster(after);
-				expect(after[1]?.speed, name).toBeGreaterThan(100);
-				expect(all.started, name).toBe(all.ended);
-			}
+			expectNoJump(all, letGoAt);
+			const [first, last] = [all.frames[0], all.frames.at(-1)];
+			expect(Math.abs((last?.zoom ?? NaN) - (first?.zoom ?? NaN)), name).toBeGreaterThan(0.2);
+			expect(all.started, name).toBe(all.ended);
+			expect(await isMoving(page), name).toBe(false);
 		}
-	);
 
-	test.for(GRABS)('makes no jump by a pinch (%s)', slow, async (grab, { startSite }) => {
-		const page = await open(await startSite(), grab, 'finger');
+		// At the highest level there is nothing to zoom. There the map is flat, and moved in another way.
+		for (const name of ['wheel', 'key'] as const) {
+			await jump(page, START, 12);
+			await page.focus('canvas');
+			let letGoAt = 0;
+			const all = await during(page, async () => {
+				letGoAt = (await gesture(page, 'mouse', STRONG)).at;
+				await wait(300);
+				await zooms[name]?.(page);
+			});
+			const after = all.steps.filter(({ at }) => at > letGoAt);
+			expectNoFaster(after);
+			expect(after[1]?.speed, name).toBeGreaterThan(100);
+			expect(all.started, name).toBe(all.ended);
+		}
+	});
+
+	test('makes no jump by a pinch', slow, async ({ startSite }) => {
+		const page = await open(await startSite(), 'finger');
 		await jump(page, START, 2);
 		let letGoAt = 0;
 		const all = await during(page, async () => {
@@ -309,7 +297,7 @@ describe('a zoom while the globe glides', () => {
 	});
 
 	test('the wheel while the globe is held keeps it in the hand', async ({ startSite }) => {
-		const page = await open(await startSite(), 'direct');
+		const page = await open(await startSite());
 		await jump(page, START, 2);
 		const all = await during(page, async () => {
 			await gesture(page, 'mouse', { ...STRONG, ending: 'never' });
@@ -326,17 +314,18 @@ describe('a zoom while the globe glides', () => {
 	});
 });
 
-test.for(GRABS)(
-	'a push over a pole or over 180 degrees ends softly, with north at the top (%s)',
+test(
+	'a push over a pole or over 180 degrees ends softly, with north at the top',
 	slow,
-	async (grab, { startSite }) => {
-		const page = await open(await startSite(), grab);
+	async ({ startSite }) => {
+		const page = await open(await startSite());
+		// A few milliseconds more in the hand, and the globe would already be at the pole.
+		await steadyClock(page);
 		const zoom = await page.evaluate(() => window.__ventusMap?.getZoom());
-		// A globe that follows directly is let go shortly before the pole, one with a delay further away.
-		const known = { allDrawn: grab === 'direct' };
-		const north = { from: [640, 200], speed: [0, 1_500], moving: 165, ...known } as const;
-		const south = { from: [640, 650], speed: [0, -1_500], moving: 165, ...known } as const;
-		const slant = { from: [820, 200], speed: [-1_060, 1_060], moving: 180, ...known } as const;
+		// So long that the globe is let go at about 84 degrees, although it is behind the hand.
+		const north = { from: [640, 200], speed: [0, 1_500], moving: 256, allDrawn: true } as const;
+		const south = { from: [640, 650], speed: [0, -1_500], moving: 256, allDrawn: true } as const;
+		const slant = { from: [820, 200], speed: [-1_060, 1_060], moving: 180 } as const;
 		for (const [hand, lng, lat, most] of [
 			[north, ...MIDDLE, 0.5],
 			[south, 180, -48, 0.5],
@@ -359,7 +348,7 @@ test.for(GRABS)(
 			expect(lats.at(-1)).toBeGreaterThan(85);
 			if (hand === slant) continue;
 			// Otherwise this would not test how it stops when little of the way is left.
-			if (grab === 'direct') expect(lats[all.result.drawn - 1]).toBeGreaterThan(80);
+			expect(lats[all.result.drawn - 1]).toBeGreaterThan(80);
 			// It does not turn round either. Near a pole 2 degrees are 1 pixel.
 			for (const frame of all.frames) expect(Math.abs(turn(lng, frame.lng))).toBeLessThan(2);
 		}
@@ -375,7 +364,7 @@ test.for(GRABS)(
 );
 
 test('the glide knows how near to a pole MapLibre lets the middle come', async ({ startSite }) => {
-	const page = await open(await startSite(), 'direct');
+	const page = await open(await startSite());
 	const { width, height, all } = await page.evaluate(() => {
 		const map = window.__ventusMap;
 		if (!map) throw new Error('no map');
@@ -393,11 +382,11 @@ test('the glide knows how near to a pole MapLibre lets the middle come', async (
 	}
 });
 
-test.for(GRABS)(
-	'a hand that is lost never leaves the globe caught or turning for ever (%s)',
+test(
+	'a hand that is lost never leaves the globe caught or turning for ever',
 	slow,
-	async (grab, { startSite }) => {
-		const page = await open(await startSite(), grab);
+	async ({ startSite }) => {
+		const page = await open(await startSite());
 		const legend = await (await page.$('main section'))?.boundingBox();
 		if (!legend) throw new Error('no legend');
 		const lost: Record<string, () => Promise<unknown>> = {
@@ -438,10 +427,10 @@ test.for(GRABS)(
 	}
 );
 
-test.for(GRABS)(
-	'with reduced motion the globe follows the mouse directly and does not glide (%s)',
+test(
+	'with reduced motion the globe follows the mouse directly and does not glide',
 	slow,
-	async (grab, { startSite }) => {
+	async ({ startSite }) => {
 		const site = await startSite();
 		const page = await site.open('/', { answers: await savedTiles() });
 		// Firefox cannot be told by the test to prefer reduced motion for one page.
@@ -450,7 +439,7 @@ test.for(GRABS)(
 			window.matchMedia = (query) =>
 				original(query.includes('prefers-reduced-motion') ? 'all' : query);
 		});
-		await page.goto(`${site.url}/globe?grab=${grab}`);
+		await page.goto(`${site.url}/globe`);
 		await stationsDrawn(page);
 		await jump(page, START);
 		const hand: Gesture = { from: [560, 430], speed: [1_600, 0], moving: 100 };

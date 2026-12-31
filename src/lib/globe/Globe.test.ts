@@ -230,22 +230,19 @@ test('leaving removes the map, also before its style is loaded', async () => {
 	expect(onready).not.toHaveBeenCalled();
 });
 
-test.for([
-	['', false],
-	['?debug', false],
-	['?debug&grab=direct', false],
-	['?debug&grab=heavy', true]
-] as const)('with the address "%s" the grabbed globe is heavy: %s', async ([search, heavy]) => {
-	history.replaceState(null, '', `/globe${search}`);
-	onTestFinished(() => history.replaceState(null, '', '/'));
-	open();
-	const map = await createdMap();
+test.for(['', '?grab=direct', '?grab=heavy'])(
+	'the address "%s" changes no movement',
+	async (search) => {
+		history.replaceState(null, '', `/globe${search}`);
+		onTestFinished(() => history.replaceState(null, '', '/'));
+		open();
+		const map = await createdMap();
 
-	expect(startFlywheel).toHaveBeenCalledExactlyOnceWith(map, {
-		heavy,
-		reducedMotion: expect.any(Function)
-	});
-});
+		expect(startFlywheel).toHaveBeenCalledExactlyOnceWith(map, {
+			reducedMotion: expect.any(Function)
+		});
+	}
+);
 
 test('leaving stops the flywheel before the map is gone', async () => {
 	const { unmount } = open();

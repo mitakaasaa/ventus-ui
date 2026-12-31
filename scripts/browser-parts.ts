@@ -9,7 +9,7 @@ const SECONDS: Readonly<Record<string, number>> = {
 	'country-text': 45,
 	'date-line': 25,
 	'fake-backend': 1,
-	flywheel: 200,
+	flywheel: 125,
 	globe: 50,
 	'globe-fallback': 80,
 	'globe-views': 15,

@@ -25,8 +25,8 @@ export const FEEL = {
 	/** Below about this speed the globe comes to rest. More: the end of a glide is shorter and firmer. */
 	slow: 15,
 	/**
-	 * How far the grabbed globe is behind the hand with `?grab=heavy`, in milliseconds. More: it is
-	 * harder to set in motion, and takes longer to catch up.
+	 * How far the grabbed globe is behind the hand, in milliseconds. More: it is harder to set in
+	 * motion, and takes longer to catch up.
 	 */
 	delay: 120
 } as const;
@@ -35,7 +35,7 @@ export const FEEL = {
 const STILL = 100;
 /** A hand rests, and a press is no turn, as long as it moves by less than this, in pixels. */
 const TOLERANCE = 3;
-/** The speed of a push is that of the last movement of the hand, over this time in milliseconds. */
+/** A hand that has got nowhere in this time before its last movement does not push, in milliseconds. */
 const PUSH = 50;
 /** About one frame, in milliseconds. */
 const FRAME = 16;
@@ -209,27 +209,27 @@ export class Hand {
 	}
 
 	/**
-	 * How fast the hand moves when it lets go, in pixels per millisecond. The longer it has rested
-	 * before, the less is left of its last movement. After `STILL` it is nothing.
+	 * Whether the hand still moves when it lets go, and not only trembles. How fast does not matter: the
+	 * globe goes on with its own speed.
 	 */
-	speed(at: number): Point {
+	pushes(at: number): boolean {
 		const { place, at: movedAt } = this.#last;
 		const before = this.#before.findLast((one) => at - one.at >= STILL) ?? this.#before[0];
-		if (!before || at - movedAt >= STILL || place.dist(before.place) < TOLERANCE) {
-			return place.mult(0);
-		}
+		if (!before || at - movedAt >= STILL || place.dist(before.place) < TOLERANCE) return false;
 		const isRecent = (one: { at: number }) => movedAt - one.at <= PUSH;
 		const from = this.#before.find(isRecent) ?? this.#before.at(-1) ?? before;
-		const ms = Math.max(movedAt - from.at, FRAME);
-		const fresh = clamp((STILL - (at - movedAt)) / (STILL - 2 * FRAME), 0, 1);
-		return place.sub(from.place).mult(fresh / ms);
+		if (!place.equals(from.place)) return true;
+		// An event that only repeats the one before is no rest, if that one was a movement after a pause.
+		const [earlier, repeated] = this.#before.slice(-2);
+		if (!earlier || !repeated || !isRecent(repeated)) return false;
+		return repeated.at - earlier.at > PUSH && !place.equals(earlier.place);
 	}
 }
 
 /** The globe in the hand. Points are places on the map in pixels. */
 interface Hold {
 	hand: Hand;
-	/** Where the grabbed place has got to by now. With a delay it is behind the hand. */
+	/** Where the grabbed place has got to by now, on its way to the hand. */
 	got: Point;
 	gotAt: number;
 	/** Where the grabbed place was in the last frame. */
@@ -265,8 +265,6 @@ interface RunOut extends Run {
 }
 
 interface FlywheelOptions {
-	/** Whether the grabbed globe follows with a delay, as if it had to be set in motion. */
-	readonly heavy: boolean;
 	/** Whether the globe must not move by itself. It then follows the hand directly. */
 	readonly reducedMotion: () => boolean;
 }
@@ -401,10 +399,6 @@ class FlywheelHandler implements Handler, Flywheel {
 		if (this.#run) return this.#drawRun(this.#run, now);
 	}
 
-	get #delay(): number {
-		return this.#options.heavy && !this.#options.reducedMotion() ? FEEL.delay : 0;
-	}
-
 	get #size(): Size {
 		const { clientWidth, clientHeight } = this.#map.getContainer();
 		const radius = globeRadius(this.#map.getZoom(), this.#map.getCenter().lat);
@@ -462,7 +456,8 @@ class FlywheelHandler implements Handler, Flywheel {
 	}
 
 	#following({ got, hand: { place } }: Hold, ms: number): Point {
-		return place.add(got.sub(place).mult(stillBehind(ms, this.#delay)));
+		const delay = this.#options.reducedMotion() ? 0 : FEEL.delay;
+		return place.add(got.sub(place).mult(stillBehind(ms, delay)));
 	}
 
 	#drawHold(hold: Hold, now: number): HandlerResult {
@@ -497,11 +492,11 @@ class FlywheelHandler implements Handler, Flywheel {
 
 	/** How the globe goes on from the last frame when it is let go. Nothing if it rests. */
 	#runAfter(hold: Hold, at: number, pushing: boolean): Run | undefined {
-		const hand = pushing && hold.fingers === 1 ? hold.hand.speed(at) : hold.got.mult(0);
+		const pushed = pushing && hold.fingers === 1 && hold.hand.pushes(at);
 		this.#catchUp(hold, at);
-		// With a delay the globe has a speed of its own: that of the next frame if it were still held.
-		const speed = this.#delay > 0 ? this.#following(hold, FRAME).sub(hold.got).div(FRAME) : hand;
-		const friction = hand.mag() > 0 ? glideFriction : brake(BRAKE.resting);
+		// The globe has a speed of its own: that of the next frame if it were still held.
+		const speed = this.#following(hold, FRAME).sub(hold.got).div(FRAME);
+		const friction = pushed ? glideFriction : brake(BRAKE.resting);
 		const path = glide(this.#map.getCenter(), this.#pushOf(hold, speed), this.#size, friction);
 		if (path.duration === 0) return undefined;
 		// The way since the last frame is still to be drawn. Usually it began in that frame.
