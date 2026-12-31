@@ -1,12 +1,12 @@
 // The tiles are read back with the library with which MapLibre reads them. The sea on the drawn globe:
-// tests/browser/sea-slits.browser.ts and date-line.browser.ts.
+// tests/browser/date-line.browser.ts.
 import { classifyRings, VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { describe, expect, test } from 'vitest';
 import { savedTiles } from '../../../tests/saved-tiles';
-import { writeField, writeNumbers } from './protobuf';
+import { changeFields, readNumbers, writeField, writeNumbers } from './protobuf';
 import { canHaveSlits, withoutSlits } from './sea-slits';
-import type { TileId } from './vector-tile';
+import { FEATURE, isLayer, LAYER, type TileId } from './vector-tile';
 
 type Point = readonly [x: number, y: number];
 type Ring = readonly Point[];
@@ -67,6 +67,12 @@ function slitsIn(bytes: Uint8Array): string[] {
 
 const saved = savedTiles();
 const nameOf = ({ z, x, y }: TileId) => `${z}/${x}/${y}`;
+/** The saved tile with this name. */
+function savedTile(name: string) {
+	const tile = saved.find((one) => nameOf(one) === name);
+	if (!tile) throw new Error(`no tile ${name}`);
+	return tile;
+}
 
 /** All slits of the saved tiles: along 180°, and in the sea north of Bilbao. */
 const SLITS: Readonly<Record<string, readonly string[]>> = {
@@ -135,27 +141,39 @@ describe('the saved tiles', () => {
 const MIDDLE = 2048;
 const LEVEL_6: TileId = { z: 6, x: 31, y: 23 };
 
-/** A tile with one feature of water for each group of polygons. */
-function tileWith(...features: (readonly Polygon[])[]): Uint8Array<ArrayBuffer> {
-	const layer = features.flatMap((polygons) => {
-		let last: Point = [0, 0];
-		const geometry = polygons.flat().flatMap((ring) => [
-			...ring.flatMap((corner, i) => {
-				const steps = [corner[0] - last[0], corner[1] - last[1]];
-				last = corner;
-				return [
-					...(i === 0 ? [9] : i === 1 ? [8 * (ring.length - 1) + 2] : []),
-					...steps.map((step) => (step < 0 ? -2 * step - 1 : 2 * step))
-				];
-			}),
-			15
-		]);
-		return writeField(2, [...writeField(3, 3), ...writeField(4, writeNumbers(geometry))]);
-	});
-	return Uint8Array.from(
-		writeField(3, [...writeField(1, 'water'), ...layer, ...writeField(5, 4096)])
-	);
+/** The polygons as a row of numbers, as tiles have them. */
+function geometryOf(polygons: readonly Polygon[]): number[] {
+	let last: Point = [0, 0];
+	return polygons.flat().flatMap((ring) => [
+		...ring.flatMap((corner, i) => {
+			const steps = [corner[0] - last[0], corner[1] - last[1]];
+			last = corner;
+			return [
+				...(i === 0 ? [9] : i === 1 ? [8 * (ring.length - 1) + 2] : []),
+				...steps.map((step) => (step < 0 ? -2 * step - 1 : 2 * step))
+			];
+		}),
+		15
+	]);
 }
+
+const POLYGON = writeField(3, 3);
+const EXTENT = writeField(5, 4096);
+
+/** A tile with one feature of water for each geometry. */
+function tileOf(
+	geometries: readonly (readonly number[])[],
+	type = POLYGON,
+	extent = EXTENT
+): Uint8Array<ArrayBuffer> {
+	const features = geometries.flatMap((geometry) =>
+		writeField(2, [...type, ...writeField(4, writeNumbers(geometry))])
+	);
+	return Uint8Array.from(writeField(3, [...writeField(1, 'water'), ...features, ...extent]));
+}
+
+/** A tile with one feature of water for each group of polygons. */
+const tileWith = (...features: (readonly Polygon[])[]) => tileOf(features.map(geometryOf));
 
 /** The polygons as MapLibre sees them, each ring from its first corner in the order of `x`, then `y`. */
 function polygonsIn(bytes: Uint8Array): Polygon[] {
@@ -345,14 +363,82 @@ describe('a real coast along a cut stays', () => {
 	});
 });
 
-test.each([
-	['is cut off', (bytes: Uint8Array<ArrayBuffer>) => bytes.slice(0, 40_000)],
-	['is no tile', () => new TextEncoder().encode('<!doctype html><title>Error</title>')],
-	['is empty', () => new Uint8Array()]
-])('a tile that %s stays as it is, so that MapLibre reports it', (_case, broken) => {
-	const tile = saved.find((one) => nameOf(one) === '6/31/23');
-	if (!tile) throw new Error('no tile');
-	const bytes = broken(tile.bytes);
+/** A saved tile with another geometry in each feature with water. */
+const withGeometry = (tile: Uint8Array, change: (numbers: number[]) => number[]) =>
+	changeFields(tile, (layer) =>
+		isLayer('water', layer.bytes)
+			? changeFields(layer.bytes, (feature) =>
+					feature.number === LAYER.feature
+						? changeFields(feature.bytes, (field) =>
+								field.number === FEATURE.geometry
+									? Uint8Array.from(writeNumbers(change(readNumbers(field.bytes))))
+									: undefined
+							)
+						: undefined
+				)
+			: undefined
+	) ?? new Uint8Array();
 
-	expect(withoutSlits(bytes, tile)).toBe(bytes);
+describe('a tile stays as it is, so that MapLibre reports what is wrong with it, if it', () => {
+	test.each([
+		['is cut off', savedTile('6/31/23').bytes.slice(0, 40_000)],
+		['is no tile', new TextEncoder().encode('<!doctype html><title>Error</title>')],
+		['is empty', new Uint8Array()]
+	])('%s', (_case, bytes) => {
+		expect(withoutSlits(bytes, LEVEL_6)).toBe(bytes);
+	});
+});
+
+// Each of these tiles has a slit, which would be closed without the fault.
+describe('a slit stays, and with it the whole tile,', () => {
+	const slit = CASES['that ends in the sea']?.open ?? [];
+	const good = geometryOf(slit);
+	const [corners, end] = [good.slice(0, -1), good.slice(-1)];
+	const withFault = (geometry: readonly number[]) => tileOf([geometry]);
+
+	test('but not without a fault', () => {
+		for (const tile of [tileOf([good]), tileOf([good], POLYGON, []), tileOf([good, good])]) {
+			expect(slitsIn(tile)).not.toEqual([]);
+			expect(slitsIn(withoutSlits(tile, LEVEL_6))).toEqual([]);
+		}
+		for (const tile of Object.keys(SLITS).map(savedTile)) {
+			const same = withGeometry(tile.bytes, (numbers) => numbers);
+			expect(slitsIn(same), nameOf(tile)).not.toEqual([]);
+			expect(slitsIn(withoutSlits(same, tile)), nameOf(tile)).toEqual([]);
+		}
+	});
+
+	test.each<[string, Uint8Array<ArrayBuffer>]>([
+		['if a coast starts twice', withFault(good.with(0, 8 * 2 + 1))],
+		['if a coast is closed twice', withFault(good.with(-1, 8 * 2 + 7))],
+		['if a coast has an unknown command as its start', withFault(good.with(0, 8 + 4))],
+		['if a coast has an unknown command as its edges', withFault(good.with(3, (good[3] ?? 0) + 2))],
+		['if a coast has an unknown command as its end', withFault(good.with(-1, 8 + 4))],
+		['if a coast has an unknown command as an extra', withFault([...corners, 8 + 4, 2, 2, ...end])],
+		['if a coast is not closed at the end', withFault([...good, ...corners])],
+		['if a coast is not closed before the next one', withFault([...corners, ...good])],
+		['if there is an end without a coast', withFault([...good, ...end])],
+		['if a coast has no edges', withFault([...good, 9, 0, 0, 15])],
+		['if a coast has one edge', withFault([...good, 9, 0, 0, 8 + 2, 2, 2, 15])],
+		['if a command is done no times', withFault([...good, 8 * 0 + 1])],
+		['if corners are missing', withFault([...good, 9, 0, 0, 8 * 9 + 2, 2, 2, 2, 2])],
+		['if half of a corner is missing', withFault([...good, 9, 0, 0, 8 * 2 + 2, 2, 2, 2])],
+		['if a step is larger than the format allows', withFault(good.with(1, 2 ** 32))],
+		['if an island comes before all outer coasts', tileWith([[island(9, 9, 20, 20)], ...slit])],
+		['if the fault is in other water', tileOf([good, corners])],
+		['if the water is a line', tileOf([good], writeField(3, 2))],
+		['if the water has no type', tileOf([good], [])],
+		['if the tile has more steps', tileOf([good], POLYGON, writeField(5, 8192))],
+		['if the tile has fewer steps', tileOf([good], POLYGON, writeField(5, 512))]
+	])('%s', (_fault, tile) => {
+		expect(withoutSlits(tile, LEVEL_6)).toBe(tile);
+	});
+
+	test.each(Object.keys(SLITS))('if a coast of the saved tile %s is not complete', (name) => {
+		const tile = savedTile(name);
+		for (const missing of [1, 2, 3]) {
+			const broken = withGeometry(tile.bytes, (numbers) => numbers.slice(0, -missing));
+			expect(withoutSlits(broken, tile) === broken, `${missing} missing`).toBe(true);
+		}
+	});
 });

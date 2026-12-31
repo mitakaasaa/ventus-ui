@@ -4,7 +4,7 @@ import {
 	validateStyleMin,
 	type StyleSpecification
 } from '@maplibre/maplibre-gl-style-spec';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { Lang } from '../i18n';
 import {
 	globeStyle,
@@ -12,6 +12,7 @@ import {
 	LABEL_LAYERS,
 	renewTiles,
 	setLabelLanguage,
+	showContinents,
 	showOutlines,
 	type GlobeColours
 } from './style';
@@ -135,12 +136,29 @@ describe('names', () => {
 	test('may not lie on top of each other', () => {
 		for (const id of LABEL_LAYERS) {
 			expect(layer(id).layout).not.toHaveProperty('text-allow-overlap');
+			expect(layer(id).layout).not.toHaveProperty('text-overlap');
 			expect(layer(id).layout).not.toHaveProperty('text-ignore-placement');
 		}
 	});
 });
 
 describe('what is drawn', () => {
+	test('names of continents have no highest level: the window decides when they go', () => {
+		expect(layer('continents')).not.toHaveProperty('maxzoom');
+		expect(layer('continents')).not.toHaveProperty('minzoom');
+	});
+
+	test.each([
+		[true, 'visible'],
+		[false, 'none']
+	])('showContinents(%s) sets the visibility of their names to %s', (visible, visibility) => {
+		const setLayoutProperty = vi.fn();
+
+		showContinents({ setLayoutProperty }, visible);
+
+		expect(setLayoutProperty.mock.calls).toEqual([['continents', 'visibility', visibility]]);
+	});
+
 	test.each([
 		['a border between countries', { admin_level: 2, disputed: 0, maritime: 0 }, true],
 		['a disputed border', { admin_level: 2, disputed: 1, maritime: 0 }, true],

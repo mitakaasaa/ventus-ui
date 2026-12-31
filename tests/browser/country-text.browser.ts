@@ -25,6 +25,8 @@ async function hideAllButNames(page: Page): Promise<void> {
 		for (const { id } of map?.getStyle().layers ?? []) {
 			if (id !== 'places') map?.setLayoutProperty(id, 'visibility', 'none');
 		}
+		// The site switches the visibility of these names itself, but leaves their levels alone.
+		map?.setLayerZoomRange('continents', 24, 24);
 		map?.setPaintProperty('places', 'text-halo-width', 0);
 	});
 }

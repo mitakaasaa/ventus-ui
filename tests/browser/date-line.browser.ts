@@ -31,9 +31,11 @@ async function openBare(site: Site, answers?: Answers): Promise<Page> {
 	await stationsDrawn(page);
 	if (!answers) await page.waitForFunction(() => window.__ventusMap?.getLayer('outlines'));
 	await page.evaluate(() => {
-		for (const layer of ['stations', 'places', 'continents']) {
+		for (const layer of ['stations', 'places']) {
 			window.__ventusMap?.setLayoutProperty(layer, 'visibility', 'none');
 		}
+		// The site switches the visibility of these names itself, but leaves their levels alone.
+		window.__ventusMap?.setLayerZoomRange('continents', 24, 24);
 	});
 	await settle(page);
 	return page;

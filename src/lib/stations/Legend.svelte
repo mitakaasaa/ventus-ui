@@ -35,13 +35,20 @@
 			{metricNames[language.current].temperature}, °C
 		</h2>
 		<p class="flex items-center gap-2 text-text-muted">
-			<span class="size-2 rounded-full" style:background-color={NO_TEMPERATURE_COLOUR}></span>
+			<!-- Outlined like the scale below: on the glass some of the colours could hardly be seen. -->
+			<span
+				class="size-2 rounded-full outline outline-text-muted"
+				style:background-color={NO_TEMPERATURE_COLOUR}
+			></span>
 			{t.noTemperature}
 		</p>
 	</div>
 	<!-- The numbers stand centred below their places, so the first and the last need room beside. -->
 	<div role="img" aria-label={t.scale(withUnit(COLDEST), withUnit(WARMEST))} class="mt-2 px-3">
-		<div class="h-2 rounded-control" style:background-image={TEMPERATURE_GRADIENT}></div>
+		<div
+			class="h-2 rounded-control outline outline-text-muted"
+			style:background-image={TEMPERATURE_GRADIENT}
+		></div>
 		<div class="relative h-6 text-text-muted tabular-nums">
 			{#each MARKS as mark (mark)}
 				<span

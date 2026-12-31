@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
 	import type { Map as GlobeMap } from 'maplibre-gl';
+	import { untrack } from 'svelte';
 	import { edgeRadius, globeRadius } from './view';
 
 	interface Props {
@@ -39,7 +40,8 @@
 	}
 
 	$effect(() => {
-		follow();
+		// Or each change of the line would subscribe anew.
+		untrack(follow);
 		// This event comes within the frame, right after the map is drawn. Svelte changes the page before
 		// the browser shows the frame.
 		const subscription = map.on('render', follow);

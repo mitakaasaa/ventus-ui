@@ -116,11 +116,12 @@ test('a message follows the language while it is shown', async () => {
 	expect(screen.getByRole('button', { name: texts.ru.retry })).toBeTruthy();
 });
 
-test('stations that arrive before the globe wait for it', async () => {
+test('stations that arrive before the globe are counted in the panel and wait for it', async () => {
 	server.mockResolvedValueOnce(Response.json(network));
 	open('en');
-	await vi.waitFor(() => expect(screen.queryByRole('status')).toBeNull());
-	expect(screen.queryByText('1 station')).toBeNull();
+	expect(await screen.findByText('1 station')).toBeTruthy();
+	expect(screen.queryByRole('status')).toBeNull();
+	expect(screen.queryByText('Rest the mouse on a point, or tap it')).toBeNull();
 
 	globe.onready(map);
 	await tick();
@@ -128,6 +129,7 @@ test('stations that arrive before the globe wait for it', async () => {
 	expect(map.addSource).toHaveBeenCalledOnce();
 	expect(map.addLayer).toHaveBeenCalledOnce();
 	expect(screen.getByText('1 station')).toBeTruthy();
+	expect(screen.getByText('Rest the mouse on a point, or tap it')).toBeTruthy();
 });
 
 test('leaving gives up the loading', async () => {

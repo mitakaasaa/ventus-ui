@@ -483,8 +483,9 @@ test('the message follows the switch and does not cover the globe', async ({ sta
 				const text = document.querySelector('.globe [role=status] p')?.getBoundingClientRect();
 				const canvas = map?.getCanvas().getBoundingClientRect();
 				if (!text || !canvas) throw new Error('no message or no globe');
-				const x = canvas.left + canvas.width / 2 - text.right;
-				const y = text.top - (canvas.top + canvas.height / 2);
+				const [middleX, middleY] = [canvas.left + canvas.width / 2, canvas.top + canvas.height / 2];
+				const x = Math.max(middleX - text.right, text.left - middleX);
+				const y = Math.max(middleY - text.bottom, text.top - middleY);
 				return {
 					distance: Math.hypot(Math.max(x, 0), Math.max(y, 0)),
 					radius: 0.45 * Math.min(canvas.width, canvas.height)

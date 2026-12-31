@@ -1,4 +1,4 @@
-// The panel at the top left of the globe: choosing a station with the mouse and by tapping, on the built site.
+// The panel on the left of the globe: choosing a station with the mouse and by tapping, on the built site.
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import { savedNetwork } from './fake-backend.ts';
@@ -275,10 +275,10 @@ test.for([
 		const globe = await page.$eval('.globe', (one) => one.getBoundingClientRect().toJSON());
 
 		const { place } = await measure();
-		// Inside of the edge of the glass, which is as wide as the panel in a wide window.
-		expect(place.left).toBeCloseTo(isNarrow ? 0 : 1, 1);
-		expect(place.top).toBeCloseTo(globe.top + (isNarrow ? 0 : 1), 1);
-		expect(place.width).toBeLessThanOrEqual(width === 1280 ? 0.3 * width : width);
+		// In a wide window 20 pixels are free around the panel, and the scale is inside of its edge.
+		expect(place.left).toBeCloseTo(isNarrow ? 0 : 21, 1);
+		expect(place.top).toBeCloseTo(globe.top + (isNarrow ? 0 : 21), 1);
+		expect(place.left + place.width + 1).toBeLessThanOrEqual(isNarrow ? width + 1 : 0.3 * width);
 
 		for (const [state, names, change] of [
 			['before the first', [], () => shown(page)],
@@ -293,7 +293,7 @@ test.for([
 				expect(await shown(page), name).toEqual(names);
 				const now = await measure();
 				expect(now.place, name).toEqual(place);
-				expect(now.bottom, name).toBeLessThanOrEqual(globe.bottom + 0.5);
+				expect(now.bottom, name).toBeCloseTo(globe.bottom - (isNarrow ? 0 : 20), 1);
 				expect(now.hintLines, name).toBe(names.length === 0 ? 1 : 0);
 				expect(now.window, name).toEqual([width, height]);
 				const { panel, credit } = PARTS;

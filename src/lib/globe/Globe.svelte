@@ -1,4 +1,8 @@
-<!-- A globe with borders and names. It fills its parent, which must be positioned and have a height. -->
+<!--
+	A globe with borders and names. It fills its parent, which must be positioned and have a height. If the
+	page covers the left side of it, `--covered-left` says how wide: messages, buttons and the credit then
+	stay beside that.
+-->
 <script lang="ts">
 	import type { Map as GlobeMap } from 'maplibre-gl';
 	import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
@@ -17,11 +21,12 @@
 		globeStyle,
 		hideOutlines,
 		setLabelLanguage,
+		showContinents,
 		showOutlines,
 		type GlobeColours
 	} from './style';
 	import { watchTiles } from './tiles';
-	import { FIRST_CENTER, firstZoom, lowestZoom, MAX_ZOOM, TILT } from './view';
+	import { FIRST_CENTER, firstZoom, isWholeGlobeVisible, lowestZoom, MAX_ZOOM, TILT } from './view';
 	import { hasWebGl2, isWebGlError } from './webgl';
 
 	type DebugDisplay = typeof import('./DebugDisplay.svelte').default;
@@ -132,6 +137,25 @@
 		canZoomOut = zoom - lowestZoom(moved.getMinZoom(), moved.getCenter().lat) > 0.001;
 	}
 
+	/** Shows the names of continents only while the whole globe is in the window. */
+	function followContinents(globe: GlobeMap): void {
+		// As the style has it at first.
+		let shown = true;
+		const follow = () => {
+			const { clientWidth, clientHeight } = container;
+			const { lat } = globe.getCenter();
+			const visible = isWholeGlobeVisible(clientWidth, clientHeight, globe.getZoom(), lat);
+			// Every change of the style draws a frame.
+			if (visible === shown) return;
+			shown = visible;
+			showContinents(globe, visible);
+		};
+		follow();
+		globe.on('move', follow);
+		// While the globe is moving, a new size of the window comes without a `move` of its own.
+		globe.on('resize', follow);
+	}
+
 	/** MapLibre lets the wheel glide also for people who do not want motion. For them this jumps. */
 	function jumpByWheel(event: WheelEvent): void {
 		if (!map || !prefersReducedMotion.current) return;
@@ -173,6 +197,7 @@
 			globe.on('error', ({ error }) => console.error(error));
 			globe.once('style.load', () => {
 				drawPlacesExactly(globe);
+				followContinents(globe);
 				map = globe;
 				if (window.__ventusTest) window.__ventusMap = globe;
 				stopWatching = watchTiles(
@@ -224,14 +249,20 @@
 	{/if}
 
 	{#if failure}
-		<p role="alert" class="absolute inset-0 grid place-content-center p-page text-center">
+		<!-- In a narrow window near the bottom, because the page uses the top. -->
+		<p
+			role="alert"
+			class="absolute inset-0 left-[var(--covered-left,0px)] grid place-content-center p-page text-center max-sm:content-end max-sm:pb-24"
+		>
 			<span class="max-w-prose">{t[failure]}</span>
 		</p>
 	{/if}
 
-	<div class="pointer-events-none absolute inset-0.5 flex flex-col justify-end">
+	<div
+		class="pointer-events-none absolute inset-0.5 left-[calc(var(--covered-left,0px)+var(--spacing)*0.5)] flex flex-col justify-end"
+	>
 		{#if debug}
-			<!-- Above the buttons, because the page and the message use the other corners. -->
+			<!-- Above the buttons, because the page and the message use the other places. -->
 			<div class="pointer-events-auto mb-2 max-w-full self-end">
 				<debug.Display map={debug.map} />
 			</div>
@@ -243,8 +274,12 @@
 					{#if !map}
 						<p class="absolute inset-0 grid place-content-center text-text-muted">{t.loading}</p>
 					{:else if tilesMissing}
-						<!-- In the corner, or below the globe if the window is narrow. The page uses the top. -->
-						<p class="max-w-72 bg-background/80 px-3 text-sm leading-tight">{t.noTiles}</p>
+						<!-- At the top right, or below the globe if the window is narrow: there the page uses the top. -->
+						<p
+							class="max-w-72 bg-background/80 px-3 text-sm leading-tight sm:absolute sm:top-4.5 sm:right-4.5"
+						>
+							{t.noTiles}
+						</p>
 					{/if}
 				</div>
 			{/if}

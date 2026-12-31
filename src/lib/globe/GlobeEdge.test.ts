@@ -15,12 +15,14 @@ const FIRST = firstZoom(WIDTH, HEIGHT);
 function open(zoom = FIRST) {
 	const view = { width: WIDTH, height: HEIGHT, lat: LATITUDE, zoom };
 	const listeners = new Map<string, () => void>();
+	const subscribed: string[] = [];
 	const map = {
 		getCanvas: () => ({ clientWidth: view.width, clientHeight: view.height }),
 		getCenter: () => ({ lng: 0, lat: view.lat }),
 		getZoom: () => view.zoom,
 		on(event: string, listener: () => void) {
 			listeners.set(event, listener);
+			subscribed.push(event);
 			return { unsubscribe: () => listeners.delete(event) };
 		}
 	} as unknown as GlobeMap;
@@ -43,7 +45,7 @@ function open(zoom = FIRST) {
 		observer.disconnect();
 		return changes;
 	}
-	return { container, draw, line, listeners, unmount };
+	return { container, draw, line, listeners, subscribed, unmount };
 }
 
 test('the line is there before the next frame, around nine tenths of the first view', () => {
@@ -87,6 +89,14 @@ test('it is no obstacle for the pointer, nor for screen readers', () => {
 	const svg = open().container.querySelector('svg');
 	expect(svg?.classList).toContain('pointer-events-none');
 	expect(svg?.getAttribute('aria-hidden')).toBe('true');
+});
+
+test('it listens once, however often the line changes', async () => {
+	const { draw, subscribed } = open();
+
+	for (const zoom of [2.5, 2, 1.5, 1]) expect(await draw({ zoom })).toBeGreaterThan(0);
+
+	expect(subscribed).toEqual(['render']);
 });
 
 test('it stops listening when it is removed', () => {

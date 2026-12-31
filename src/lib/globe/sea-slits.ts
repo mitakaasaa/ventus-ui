@@ -7,7 +7,7 @@
 // the line, which would cost time in each frame and let some of the line through. And a painted strip
 // would have to be wider the more a tile is enlarged, until it covers land.
 import { changeFields, readNumbers, writeNumbers } from './protobuf';
-import { FEATURE, isLayer, LAYER, TILE, type TileId } from './vector-tile';
+import { FEATURE, isLayer, LAYER, numberIn, POLYGON, TILE, type TileId } from './vector-tile';
 
 /** A tile has 4096 steps from one edge to the other. */
 const STEPS = 4096;
@@ -69,10 +69,11 @@ class Corner {
 	constructor(
 		readonly x: number,
 		readonly y: number,
-		public polygon: Polygon
+		readonly polygon: Polygon
 	) {}
 }
 
+/** The commands of a geometry. A number has one of them and, times 8, how often it is done. */
 const [MOVE_TO, LINE_TO, CLOSE] = [1, 2, 7];
 
 interface Point {
@@ -91,38 +92,55 @@ function areaOf(ring: readonly Point[]): number {
 	return area;
 }
 
-/** Reads the corners of all coasts. An island belongs to the outer coast before it. */
+/**
+ * Reads the corners of all coasts. An island belongs to the outer coast before it. Throws at everything
+ * that the format does not allow for polygons: with a guess, a coast could get lost when they are written.
+ */
 function readCorners(geometry: Uint8Array): Corner[] {
 	const numbers = readNumbers(geometry);
 	const corners: Corner[] = [];
-	let polygon = new Polygon();
-	let ring: Corner[] = [];
-	let [x, y] = [0, 0];
-	for (let at = 0; at < numbers.length;) {
-		const command = numbers[at++] ?? NaN;
-		if (command % 8 === CLOSE) {
-			if (areaOf(ring) > 0) polygon = new Polygon();
-			let last = ring.at(-1);
-			for (const corner of ring) {
-				corner.polygon = polygon;
-				if (last) last.next = corner;
-				last = corner;
-				corners.push(corner);
-			}
-			ring = [];
-			continue;
-		}
-		for (let left = Math.floor(command / 8); left > 0 && at < numbers.length; left--) {
-			x += readStep(numbers[at++]);
-			y += readStep(numbers[at++]);
-			ring.push(new Corner(x, y, polygon));
+	let polygon: Polygon | undefined;
+	let [at, x, y] = [0, 0, 0];
+	/** Reads how often this command is done. */
+	const readCommand = (command: number) => {
+		const number = numbers[at++] ?? NaN;
+		if (number % 8 !== command) throw new Error(`number ${number} instead of command ${command}`);
+		return Math.floor(number / 8);
+	};
+	const readPoint = (): Point => {
+		x += readStep(numbers[at++]);
+		y += readStep(numbers[at++]);
+		return { x, y };
+	};
+
+	while (at < numbers.length) {
+		if (readCommand(MOVE_TO) !== 1) throw new Error('a coast does not start once');
+		const ring = [readPoint()];
+		const others = readCommand(LINE_TO);
+		if (others < 2) throw new Error('a coast has fewer than 3 corners');
+		for (let i = 0; i < others; i++) ring.push(readPoint());
+		if (readCommand(CLOSE) !== 1) throw new Error('a coast is not closed once');
+
+		if (areaOf(ring) > 0) polygon = new Polygon();
+		if (!polygon) throw new Error('an island comes before all outer coasts');
+		let [first, last]: Corner[] = [];
+		for (const point of ring) {
+			const corner = new Corner(point.x, point.y, polygon);
+			first ??= corner;
+			if (last) last.next = corner;
+			corner.next = first;
+			last = corner;
+			corners.push(corner);
 		}
 	}
 	return corners;
 }
 
-/** Odd numbers stand for negative ones. */
-const readStep = (code = NaN) => (code % 2 ? -(code + 1) / 2 : code / 2);
+/** Odd numbers stand for negative ones. Throws if the number is missing or larger than the format allows. */
+function readStep(code = NaN): number {
+	if (!(code < 2 ** 32)) throw new Error(`${code} is no step`);
+	return code % 2 ? -(code + 1) / 2 : code / 2;
+}
 const writeStep = (step: number) => (step < 0 ? -2 * step - 1 : 2 * step);
 
 function writeRings(rings: readonly Point[][]): Uint8Array {
@@ -270,18 +288,27 @@ function closeSlits(geometry: Uint8Array, { z, x, y }: TileId): Uint8Array | und
 	return added.length > 0 ? writeRings(ringsOf([...corners, ...added])) : undefined;
 }
 
-/** Closes the slits in the sea of a vector tile. A broken tile stays as it is: MapLibre reports it. */
+/** Whether a layer is the sea and has the steps for which the numbers above are. */
+const isSea = (layer: Uint8Array) =>
+	isLayer('water', layer) && (numberIn(layer, LAYER.extent) ?? 4096) === STEPS;
+
+/**
+ * Closes the slits in the sea of a vector tile. A tile that is broken or not as expected stays as it is:
+ * MapLibre reports it.
+ */
 export function withoutSlits(tile: Uint8Array<ArrayBuffer>, id: TileId): Uint8Array<ArrayBuffer> {
 	if (!canHaveSlits(id)) return tile;
+	const correct = (feature: Uint8Array) =>
+		numberIn(feature, FEATURE.type) === POLYGON
+			? changeFields(feature, ({ number, bytes }) =>
+					number === FEATURE.geometry ? closeSlits(bytes, id) : undefined
+				)
+			: undefined;
 	try {
 		const changed = changeFields(tile, (layer) =>
-			layer.number === TILE.layer && isLayer('water', layer.bytes)
-				? changeFields(layer.bytes, (feature) =>
-						feature.number === LAYER.feature
-							? changeFields(feature.bytes, (field) =>
-									field.number === FEATURE.geometry ? closeSlits(field.bytes, id) : undefined
-								)
-							: undefined
+			layer.number === TILE.layer && isSea(layer.bytes)
+				? changeFields(layer.bytes, ({ number, bytes }) =>
+						number === LAYER.feature ? correct(bytes) : undefined
 					)
 				: undefined
 		);

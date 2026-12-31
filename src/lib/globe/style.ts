@@ -78,6 +78,11 @@ export function setLabelLanguage(map: Pick<GlobeMap, 'setLayoutProperty'>, lang:
 	for (const layer of LABEL_LAYERS) map.setLayoutProperty(layer, 'text-field', nameIn(lang));
 }
 
+/** The names of continents help from afar. Closer, they would compete with those of countries. */
+export function showContinents(map: Pick<GlobeMap, 'setLayoutProperty'>, visible: boolean): void {
+	map.setLayoutProperty('continents', 'visibility', visible ? 'visible' : 'none');
+}
+
 /**
  * Draws coasts and borders from a file of our own, below all data. Without tiles nobody knows where
  * the sea is, so the whole globe gets its colour: then it stands out from the black page, and the
@@ -248,7 +253,6 @@ export function globeStyle({
 			{
 				...names,
 				id: 'continents',
-				maxzoom: 3,
 				filter: [
 					'all',
 					['==', ['get', 'class'], 'continent'],

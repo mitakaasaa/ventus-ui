@@ -7,12 +7,15 @@ import { fontFaces, tokenNames } from './index';
 const tokensCss = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8');
 const appCss = readFileSync(join(import.meta.dirname, '../../app.css'), 'utf8');
 
-const tokens = new Map(
-	[...tokensCss.matchAll(/^\t--([a-z0-9-]+):\s*([^;]+);/gm)].map(([, name = '', value = '']) => [
-		name,
-		value
-	])
-);
+const variables = (css: string) =>
+	new Map(
+		[...css.matchAll(/^\t--([a-z0-9-]+):\s*([^;]+);/gm)].map(([, name = '', value = '']) => [
+			name,
+			value
+		])
+	);
+const [themeCss = '', glassCss = ''] = tokensCss.split('@utility glass {');
+const tokens = variables(themeCss);
 const colours = [...tokens.keys()].filter((name) => name.startsWith('color-'));
 const backgrounds = colours.filter((name) => /^color-(background|surface)/.test(name));
 
@@ -65,13 +68,26 @@ describe('colours', () => {
 });
 
 describe('glass', () => {
-	const glass = tokens.get('color-glass') ?? '';
-	const density = parseInt(glass.slice(7), 16) / 255;
-	/** What is seen through it, without any blur. */
-	const through = (below: readonly number[]) =>
-		parse(glass.slice(0, 7)).map(
+	/** Lays a colour of the form #rrggbbaa upon another one. */
+	const upon = (below: readonly number[], layer: string) => {
+		const density = parseInt(layer.slice(7), 16) / 255;
+		return parse(layer.slice(0, 7)).map(
 			(channel, i) => channel * density + (below[i] ?? NaN) * (1 - density)
 		);
+	};
+	/** What is seen through it, without any blur. */
+	const through = (below: readonly number[]) =>
+		['color-glass', 'color-glass-tint'].map((name) => tokens.get(name) ?? '').reduce(upon, below);
+
+	/** The colours that take the places of others on it. */
+	const replaced = variables(glassCss);
+	const onGlass = (name: string) =>
+		channels(/^var\(--(.+)\)$/.exec(replaced.get(name) ?? '')?.[1] ?? name);
+
+	test('it is tinted with #696969, and that can be seen over black land', () => {
+		expect(tokens.get('color-glass-tint')).toMatch(/^#696969[0-9a-f]{2}$/);
+		expect(Math.min(...through([0, 0, 0]))).toBeGreaterThanOrEqual(0x69 / 2);
+	});
 
 	/** Everything that shines on the globe: the points, then the names, the lines and the ring. */
 	const drawn = [
@@ -95,12 +111,18 @@ describe('glass', () => {
 		(name) => {
 			for (const below of [brightest, ...drawn, [0, 0, 0]]) {
 				expect(
-					contrast(channels(`color-${name}`), through(below)),
+					contrast(onGlass(`color-${name}`), through(below)),
 					String(below)
 				).toBeGreaterThanOrEqual(4.5);
 			}
 		}
 	);
+
+	test('the edge of controls has a contrast of at least 3 on it', () => {
+		for (const below of [brightest, [0, 0, 0]]) {
+			expect(contrast(onGlass('color-line-strong'), through(below))).toBeGreaterThanOrEqual(3);
+		}
+	});
 
 	test.each(['background', 'surface-raised'])(
 		'its edges have a contrast of at least 3 to %s, which is land or sea',

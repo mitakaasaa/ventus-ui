@@ -29,7 +29,10 @@ const texts = {
 
 function open(lang: Lang, stations?: Station[]) {
 	const language = new Language(lang);
-	const props = { loading, stations, creditHeight: 28, onretry: vi.fn(), onclose: vi.fn() };
+	const props = {
+		...{ loading, stations, canChoose: true, creditHeight: 28 },
+		...{ onretry: vi.fn(), onclose: vi.fn() }
+	};
 	const view = render(StationPanel, {
 		props: { ...props, loading: { ...loading, network: { ...loading.network } } as never },
 		context: languageContext(language)
@@ -62,6 +65,15 @@ test.each(['en', 'ru'] as const)(
 		expect(screen.getByText(texts[lang].choose)).toBeTruthy();
 	}
 );
+
+test('without a globe it shows the scale, but does not say how to choose a station', async () => {
+	const { rerender } = open('en');
+
+	await rerender({ canChoose: false });
+
+	expect(screen.getByRole('img')).toBeTruthy();
+	expect(screen.queryByText(texts.en.choose)).toBeNull();
+});
 
 test('the button closes the station, and its name follows the language', async () => {
 	const { language, onclose } = open('en', [kastrup]);
