@@ -235,11 +235,13 @@ test.for([
 	[1280, 800, 'mouse'],
 	[360, 640, 'touch']
 ] as const)(
-	'at %i × %i the panel keeps its place and width, covers nothing, and all it holds can be read (%s)',
+	'at %i × %i the scale keeps its place and width, no part covers what it may not, and all can be read (%s)',
 	async ([width, height, input], { startSite }) => {
-		// At zoom level 3 a degree of latitude is about 17 pixels high: both are below the panel.
-		const short: Place = [MIDDLE[0], MIDDLE[1] - 6];
-		const long: Place = [MIDDLE[0], MIDDLE[1] - 11];
+		const isNarrow = width < 640;
+		// At zoom level 3 a degree of latitude is about 17 pixels high: both are beside the panel, or
+		// between its two parts.
+		const short: Place = [MIDDLE[0], MIDDLE[1] + (isNarrow ? 4.5 : -6)];
+		const long: Place = [MIDDLE[0], MIDDLE[1] + (isNarrow ? 2.5 : -11)];
 		const network = await networkAt({ short: { at: short }, ...longAt(long) });
 		const page = await openGlobe(await startSite({ network }), {
 			...{ width, height, input },
@@ -253,14 +255,15 @@ test.for([
 			input === 'touch' ? tapAt(page, await spotOf(page, place)) : restAt(page, place);
 		const measure = () =>
 			page.evaluate(() => {
-				const [panel, scale] = ['.panel', '.panel section'].map((one) =>
+				const [panel, scale] = ['.scale', '.scale section'].map((one) =>
 					document.querySelector(one)
 				);
 				if (!panel || !scale) throw new Error('no panel');
 				const range = document.createRange();
 				const hint = panel.querySelector(':scope > p');
 				if (hint) range.selectNodeContents(hint);
-				const { left, top, width, bottom } = panel.getBoundingClientRect();
+				const { left, top, width } = panel.getBoundingClientRect();
+				const { bottom } = (panel.closest('.panel') ?? panel).getBoundingClientRect();
 				const { scrollWidth, scrollHeight } = document.documentElement;
 				return {
 					place: { left, top, width, scale: scale.getBoundingClientRect().width },
@@ -272,7 +275,9 @@ test.for([
 		const globe = await page.$eval('.globe', (one) => one.getBoundingClientRect().toJSON());
 
 		const { place } = await measure();
-		expect(place).toMatchObject({ left: 0, top: globe.top });
+		// Inside of the edge of the glass, which is as wide as the panel in a wide window.
+		expect(place.left).toBeCloseTo(isNarrow ? 0 : 1, 1);
+		expect(place.top).toBeCloseTo(globe.top + (isNarrow ? 0 : 1), 1);
 		expect(place.width).toBeLessThanOrEqual(width === 1280 ? 0.3 * width : width);
 
 		for (const [state, names, change] of [
@@ -288,21 +293,24 @@ test.for([
 				expect(await shown(page), name).toEqual(names);
 				const now = await measure();
 				expect(now.place, name).toEqual(place);
-				// Half of the height in a narrow window.
-				const lowest = width < 640 ? globe.top + globe.height / 2 : globe.bottom;
-				expect(now.bottom, name).toBeLessThanOrEqual(lowest + 0.5);
+				expect(now.bottom, name).toBeLessThanOrEqual(globe.bottom + 0.5);
 				expect(now.hintLines, name).toBe(names.length === 0 ? 1 : 0);
 				expect(now.window, name).toEqual([width, height]);
-				expect(await overlaps(page, PARTS), name).toEqual([]);
-				if (names === LONG_NAMES) await expectReadable(page, name);
+				const { panel, credit } = PARTS;
+				const parts = isNarrow
+					? { panel, station: '.station', credit }
+					: { ...PARTS, panel: '.panel' };
+				expect(await overlaps(page, names.length > 0 ? parts : PARTS), name).toEqual([]);
+				if (names === LONG_NAMES)
+					await expectReadable(page, isNarrow ? '.station' : '.panel', name);
 			}
 		}
 	}
 );
 
 /** Each line of a panel that holds more than fits can be scrolled into sight, and none is cut off. */
-async function expectReadable(page: Page, name: string): Promise<void> {
-	const { hidden, sideways, lines } = await page.$eval('.panel', (panel) => {
+async function expectReadable(page: Page, scrolling: string, name: string): Promise<void> {
+	const { hidden, sideways, lines } = await page.$eval(scrolling, (panel) => {
 		const linesOutside = (start: 'left' | 'top', end: 'right' | 'bottom') => {
 			const edges = panel.getBoundingClientRect();
 			const texts = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);

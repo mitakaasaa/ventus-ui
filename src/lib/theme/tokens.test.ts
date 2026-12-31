@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { NO_TEMPERATURE_COLOUR, temperatureColour } from '../stations/temperature';
 import { fontFaces, tokenNames } from './index';
 
 const tokensCss = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8');
@@ -15,22 +16,24 @@ const tokens = new Map(
 const colours = [...tokens.keys()].filter((name) => name.startsWith('color-'));
 const backgrounds = colours.filter((name) => /^color-(background|surface)/.test(name));
 
-function channels(name: string): number[] {
-	const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/.exec(tokens.get(name) ?? '');
-	if (!hex) throw new Error(`--${name} is not a colour of the form #rrggbb`);
+function parse(colour: string): number[] {
+	const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/.exec(colour);
+	if (!hex) throw new Error(`${colour} is not a colour of the form #rrggbb`);
 	return hex.slice(1).map((channel) => parseInt(channel, 16));
 }
 
+const channels = (name: string) => parse(tokens.get(name) ?? `--${name}`);
+
 /** Relative luminance and contrast as WCAG 2 defines them. */
-function luminance(name: string): number {
-	const [r = 0, g = 0, b = 0] = channels(name).map((channel) => {
+function luminance(colour: readonly number[]): number {
+	const [r = 0, g = 0, b = 0] = colour.map((channel) => {
 		const c = channel / 255;
 		return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 	});
 	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-function contrast(one: string, other: string): number {
+function contrast(one: readonly number[], other: readonly number[]): number {
 	const [dark = 0, light = 0] = [luminance(one), luminance(other)].toSorted((a, b) => a - b);
 	return (light + 0.05) / (dark + 0.05);
 }
@@ -52,13 +55,61 @@ describe('colours', () => {
 			backgrounds.map((background) => [`color-${name}`, background] as const)
 		)
 	)('%s has a contrast of at least 4.5 on %s', (name, background) => {
-		expect(contrast(name, background)).toBeGreaterThanOrEqual(4.5);
+		expect(contrast(channels(name), channels(background))).toBeGreaterThanOrEqual(4.5);
 	});
 
 	// WCAG asks for 3:1 for the edge that shows where a control is.
 	test.each(backgrounds)('the edge of controls has a contrast of at least 3 on %s', (name) => {
-		expect(contrast('color-line-strong', name)).toBeGreaterThanOrEqual(3);
+		expect(contrast(channels('color-line-strong'), channels(name))).toBeGreaterThanOrEqual(3);
 	});
+});
+
+describe('glass', () => {
+	const glass = tokens.get('color-glass') ?? '';
+	const density = parseInt(glass.slice(7), 16) / 255;
+	/** What is seen through it, without any blur. */
+	const through = (below: readonly number[]) =>
+		parse(glass.slice(0, 7)).map(
+			(channel, i) => channel * density + (below[i] ?? NaN) * (1 - density)
+		);
+
+	/** Everything that shines on the globe: the points, then the names, the lines and the ring. */
+	const drawn = [
+		...JSON.stringify(temperatureColour)
+			.matchAll(/#[0-9a-f]{6}/g)
+			.map(([colour]) => parse(colour)),
+		...['text', 'text-muted', 'accent-second', 'line-strong', 'accent'].map((name) =>
+			channels(`color-${name}`)
+		)
+	];
+	/** Brighter than each of them, and than whatever comes of several that lie upon each other. */
+	const brightest = [0, 1, 2].map((i) => Math.max(...drawn.map((colour) => colour[i] ?? NaN)));
+
+	test('the points are among what the globe draws', () => {
+		expect(drawn).toContainEqual(parse('#fffcb4'));
+		expect(drawn).toContainEqual(parse(NO_TEMPERATURE_COLOUR));
+	});
+
+	test.each(['text', 'text-muted', 'accent', 'accent-second', 'alert'])(
+		'%s has a contrast of at least 4.5 on it, over the brightest and the darkest of the globe',
+		(name) => {
+			for (const below of [brightest, ...drawn, [0, 0, 0]]) {
+				expect(
+					contrast(channels(`color-${name}`), through(below)),
+					String(below)
+				).toBeGreaterThanOrEqual(4.5);
+			}
+		}
+	);
+
+	test.each(['background', 'surface-raised'])(
+		'its edges have a contrast of at least 3 to %s, which is land or sea',
+		(name) => {
+			for (const edge of ['color-glass-edge', 'color-glass-shine']) {
+				expect(contrast(channels(edge), channels(`color-${name}`))).toBeGreaterThanOrEqual(3);
+			}
+		}
+	);
 });
 
 test('readToken knows exactly the tokens of tokens.css', () => {

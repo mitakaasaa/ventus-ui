@@ -16,6 +16,7 @@
 	const network = $derived(loader.state.kind === 'ready' ? loader.state.network : undefined);
 	let map = $state.raw<GlobeMap>();
 	let chooser = $state.raw<StationChooser>();
+	let creditHeight = $state(0);
 
 	onMount(() => {
 		loader.start();
@@ -35,7 +36,7 @@
 <!-- The layout stretches this over the rest of the window. -->
 <div class="relative">
 	<h1 class="sr-only">{sectionNames[language.current].globe}</h1>
-	<Globe onready={(created) => (map = created)} />
+	<Globe onready={(created) => (map = created)} bind:creditHeight />
 
 	{#if map && chooser?.chosen}
 		<StationMark {map} place={chooser.chosen} />
@@ -44,6 +45,7 @@
 		<StationPanel
 			loading={loader.state}
 			stations={chooser?.chosen?.stations}
+			{creditHeight}
 			onretry={() => loader.start()}
 			onclose={() => chooser?.close()}
 		/>

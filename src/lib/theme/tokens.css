@@ -111,6 +111,13 @@
 	--color-accent-second: #b794ff; /* violet of the aurora: the second thing beside the first */
 	--color-alert: #ff9b42; /* warnings and errors only, always together with words or a sign */
 
+	/* Frosted glass, for what lies on the globe: see `glass` below. */
+	--color-glass: #18222de6; /* 90 % dense: text on it is readable without the blur too */
+	--color-glass-shine: #a9bcc9; /* its edges at the top and left, where the light falls on */
+	--color-glass-edge: #647888; /* its other edges */
+	/* The blur costs drawing time in each frame of the globe. `none` removes it. */
+	--backdrop-glass: blur(6px);
+
 	--font-sans:
 		'Onest', system-ui, sans-serif; /* text, tables, labels; equal digits with `tabular-nums` */
 	--font-display: 'Tektur', system-ui, sans-serif; /* headings and the name of the project */
@@ -145,4 +152,13 @@
 	--default-transition-duration: var(
 		--transition-duration-fast
 	); /* what `transition` takes by itself */
+}
+
+/* Never inside of another glass: each one is blurred anew in every frame that the globe draws below. */
+@utility glass {
+	border: 1px solid;
+	border-color: var(--color-glass-shine) var(--color-glass-edge) var(--color-glass-edge)
+		var(--color-glass-shine);
+	background-color: var(--color-glass);
+	backdrop-filter: var(--backdrop-glass);
 }

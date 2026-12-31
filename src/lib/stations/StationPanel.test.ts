@@ -29,7 +29,7 @@ const texts = {
 
 function open(lang: Lang, stations?: Station[]) {
 	const language = new Language(lang);
-	const props = { loading, stations, onretry: vi.fn(), onclose: vi.fn() };
+	const props = { loading, stations, creditHeight: 28, onretry: vi.fn(), onclose: vi.fn() };
 	const view = render(StationPanel, {
 		props: { ...props, loading: { ...loading, network: { ...loading.network } } as never },
 		context: languageContext(language)

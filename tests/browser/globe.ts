@@ -60,10 +60,10 @@ export function overlaps(page: Page, selectors: Readonly<Record<string, string>>
 	}, selectors);
 }
 
-/** The parts that lie on the globe while the detailed map is missing. */
+/** The parts that lie on the globe while the detailed map is missing and no station is chosen. */
 export const PARTS = {
 	message: '.globe [role=status] p',
-	panel: '.panel',
+	panel: '.scale',
 	buttons: '.globe div:has(> button[aria-label])',
 	credit: '.globe p:has(a)'
 };
