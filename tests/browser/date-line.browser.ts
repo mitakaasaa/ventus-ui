@@ -2,8 +2,10 @@
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import { networkAt, openGlobe, settle, stationsDrawn, type Place } from './globe.ts';
-import { test, type PageOptions, type Site } from './site.ts';
+import { FIRST_START, startFirefox, test, type PageOptions, type Site } from './site.ts';
 import { savedTiles, TILES_URL } from './tiles.ts';
+
+test.beforeAll(startFirefox, FIRST_START);
 
 type Colour = readonly number[];
 
