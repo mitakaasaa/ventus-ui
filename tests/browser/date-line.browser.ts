@@ -1,4 +1,6 @@
-// The coast along 180° that the tiles have by mistake: that it is covered, and nothing else is.
+// The straight coasts in the sea that the tiles have by mistake, along 180° and north of Bilbao: that they
+// are gone, and the real ones are still there. How they get out of the tiles: src/lib/globe/sea-slits.test.ts.
+import type { VectorTileSource } from 'maplibre-gl';
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import { networkAt, openGlobe, settle, stationsDrawn, type Place } from './globe.ts';
@@ -39,6 +41,20 @@ async function openBare(site: Site, answers?: Answers): Promise<Page> {
 	return page;
 }
 
+/** The same globe with the tiles as the server has them. */
+async function openOriginal(site: Site, answers: Answers): Promise<Page> {
+	const page = await openBare(site, answers);
+	await page.evaluate(async (url) => {
+		const map = window.__ventusMap;
+		const source = map?.getSource('tiles') as VectorTileSource | undefined;
+		if (!map || !source) throw new Error('no map');
+		map.setTransformRequest(null);
+		source.setUrl(url);
+		await new Promise<void>((resolve) => void map.once('idle', () => resolve()));
+	}, TILES_URL);
+	return page;
+}
+
 /** Waits only for the tiles: until MapLibre is idle, names fade for 0.3 seconds after each movement. */
 function turnTo(page: Page, center: Place, zoom: number): Promise<void> {
 	return page.evaluate(
@@ -56,21 +72,20 @@ function turnTo(page: Page, center: Place, zoom: number): Promise<void> {
 	);
 }
 
-interface Look {
-	readonly covered: Colour[][];
-	/** Without the cover. */
-	readonly bare: Colour[][];
-}
+/** Colours row by row, from the north. */
+type Picture = readonly (readonly Colour[])[];
 
-/** The colours in a square around each place, row by row: `reach` pixels to each side of its middle. */
-async function look(page: Page, places: readonly Place[], reach: number): Promise<Look[]> {
+/** A square around each place: `reach` pixels to each side of its middle. */
+async function look(page: Page, places: readonly Place[], reach: number): Promise<Picture[]> {
 	const size = 2 * reach + 1;
 	const pictures = await page.evaluate(
 		(places, reach, size) => {
 			const map = window.__ventusMap;
 			const gl = map?.getCanvas().getContext('webgl2');
 			if (!map || !gl) throw new Error('no map');
-			const read = (place: [number, number]) => {
+			// Draws at once. What was drawn can be read only until the browser shows it.
+			map.redraw();
+			return places.map((place) => {
 				const { x, y } = map.project(place);
 				const back = map.project(map.unproject([x, y]));
 				const { clientWidth, clientHeight } = map.getCanvas();
@@ -85,29 +100,21 @@ async function look(page: Page, places: readonly Place[], reach: number): Promis
 				gl.readPixels(left, bottom, size, size, gl.RGBA, gl.UNSIGNED_BYTE, data);
 				// Text reaches the test many times faster than lists of numbers.
 				return String.fromCharCode(...data);
-			};
-			const draw = (opacity: number) => {
-				map.setPaintProperty('false-coasts', 'fill-opacity', opacity);
-				// Draws at once. What was drawn can be read only until the browser shows it.
-				map.redraw();
-				return places.map(read);
-			};
-			const bare = draw(0);
-			return draw(1).map((covered, i) => ({ covered, bare: bare[i] ?? '' }));
+			});
 		},
 		places.map(([lng, lat]) => [lng, lat] as [number, number]),
 		reach,
 		size
 	);
 	// WebGL gives the lowest row first.
-	const rows = (picture: string) =>
+	return pictures.map((picture) =>
 		Array.from({ length: size }, (_, row) =>
 			Array.from({ length: size }, (_, column) => {
 				const at = ((size - 1 - row) * size + column) * 4;
 				return [0, 1, 2].map((channel) => picture.charCodeAt(at + channel));
 			})
-		);
-	return pictures.map(({ covered, bare }) => ({ covered: rows(covered), bare: rows(bare) }));
+		)
+	);
 }
 
 async function token(page: Page, name: string): Promise<Colour> {
@@ -171,156 +178,273 @@ const VIEWS: readonly View[] = [0, 1, 2, 3.5, 5, 8].flatMap((zoom) => [
 	}))
 ]);
 
+/** Drawing on the processor rounds by 1. */
+const isSame = (a: Colour, b: Colour) => difference(a, b) <= 2;
+
+const nameOf = ({ zoom, nearEdge }: View, latitude: number) =>
+	`${latitude}°, level ${zoom}${nearEdge ? ', near the edge' : ''}`;
+
+/** The row of pixels across 180° in all views, by the names of the places. */
+async function rowsAcross(
+	page: Page,
+	views: readonly View[]
+): Promise<Map<string, readonly Colour[]>> {
+	const rows = new Map<string, readonly Colour[]>();
+	for (const view of views) {
+		const { zoom, camera, latitudes } = view;
+		// The slit of an enlarged tile is beside 180°.
+		const reach = zoom < 3 ? 2 : zoom < 5 ? 4 : 20;
+		await turnTo(page, camera, zoom);
+		const places = latitudes.map((latitude) => seaAt(latitude, zoom));
+		for (const [i, picture] of (await look(page, places, reach)).entries()) {
+			rows.set(nameOf(view, latitudes[i] ?? NaN), picture[reach] ?? []);
+		}
+	}
+	return rows;
+}
+
 /**
  * Expects only sea around 180°. Near the edge of a small globe, New Zealand and Fiji are less than 2
- * pixels west of 180°: there the pixels to the west may keep what they show without the cover, and
- * those at 180° and east of it are sea. `hasFalseCoast` says for which latitudes the same look has to
- * find a coast without the cover, so that this cannot pass by looking at the wrong place.
+ * pixels west of 180°: there the pixels to the west may be as in `before`, if that is given, and those at
+ * 180° and east of it are sea.
  */
-async function expectSea(
-	page: Page,
-	{ zoom, camera, latitudes, nearEdge }: View,
-	hasFalseCoast: (latitude: number) => boolean
-): Promise<void> {
-	const sea = await token(page, 'surface-raised');
-	// The slit of an enlarged tile is beside 180°.
-	const reach = zoom < 3 ? 2 : zoom < 5 ? 4 : 20;
-	await turnTo(page, camera, zoom);
-	const looks = await look(
-		page,
-		latitudes.map((latitude) => seaAt(latitude, zoom)),
-		reach
-	);
-	for (const [i, latitude] of latitudes.entries()) {
-		const covered = looks[i]?.covered[reach] ?? [];
-		const bare = looks[i]?.bare[reach] ?? [];
-		const where = `${latitude}°, level ${zoom}${nearEdge ? ', near the edge' : ''}`;
-		expect(covered).toHaveLength(2 * reach + 1);
-		const wrong = covered.filter((pixel, x) => {
-			// Drawing on the processor rounds by 1. Too thin a cover lets 3 or 4 through at 70° south.
-			if (difference(pixel, sea) <= 2) return false;
-			const mayStay = nearEdge && zoom < 3 && x < reach;
-			return !mayStay || difference(pixel, bare[x] ?? []) > 0;
-		});
-		expect(wrong, where).toEqual([]);
-		if (hasFalseCoast(latitude)) {
-			expect(Math.max(...bare.map((pixel) => difference(pixel, sea))), where).toBeGreaterThan(20);
+function expectSea(
+	views: readonly View[],
+	sea: Colour,
+	now: ReadonlyMap<string, readonly Colour[]>,
+	before?: ReadonlyMap<string, readonly Colour[]>
+): void {
+	for (const view of views) {
+		for (const latitude of view.latitudes) {
+			const name = nameOf(view, latitude);
+			const row = now.get(name) ?? [];
+			const middle = (row.length - 1) / 2;
+			expect(middle, name).toBeGreaterThan(0);
+			const wrong = row.filter((pixel, x) => {
+				if (isSame(pixel, sea)) return false;
+				const mayStay = view.nearEdge && view.zoom < 3 && x < middle;
+				return !mayStay || (before && !isSame(pixel, before.get(name)?.[x] ?? []));
+			});
+			expect(wrong, name).toEqual([]);
 		}
 	}
 }
 
+/** Expects a coast in each of these rows, so that a test cannot pass by looking at the wrong place. */
+function expectFalseCoast(sea: Colour, rows: ReadonlyMap<string, readonly Colour[]>): void {
+	expect(rows.size).toBeGreaterThan(0);
+	for (const [name, row] of rows) {
+		expect(Math.max(...row.map((pixel) => difference(pixel, sea))), name).toBeGreaterThan(20);
+	}
+}
+
+// Always one page after the other: Firefox draws nothing in a page that is not in front.
 test('there is only sea at 180° where the tiles have a false coast', async ({ startSite }) => {
 	const site = await startSite();
-	const exact = await openBare(site, await savedTiles({ near: true }));
-	for (const view of VIEWS) {
-		// The tiles of level 2 and higher have none.
-		await expectSea(exact, view, (latitude) => view.zoom < 2 && latitude < 0);
-	}
-	await exact.close();
+	const near = await savedTiles({ near: true });
+	const page = await openBare(site, near);
+	const sea = await token(page, 'surface-raised');
+	const now = await rowsAcross(page, VIEWS);
+	await page.close();
 
-	// Here tiles of level 1 are enlarged, as while better ones are loaded.
-	const enlarged = await openBare(site, await savedTiles());
-	for (const view of VIEWS) {
-		if (view.zoom < 2 || view.nearEdge) continue;
-		await expectSea(enlarged, view, (latitude) => latitude < 0);
-	}
+	// The tiles of level 2 and higher have no false coast.
+	const fromAfar = VIEWS.filter(({ zoom }) => zoom < 3);
+	const before = await rowsAcross(await openOriginal(site, near), fromAfar);
+
+	expectSea(VIEWS, sea, now, before);
+	expectFalseCoast(sea, new Map([...before].filter(([name]) => /^-.* level [01]/.test(name))));
 }, 120_000);
 
-test('without tiles there is only sea at 180° too, and the cover hides no coast', async ({
+test('there is only sea at 180° while tiles of level 1 stand in for better ones', async ({
+	startSite
+}) => {
+	const views = VIEWS.filter(({ zoom, nearEdge }) => zoom >= 2 && !nearEdge);
+	const site = await startSite();
+	const far = await savedTiles();
+	const page = await openBare(site, far);
+	const sea = await token(page, 'surface-raised');
+	expectSea(views, sea, await rowsAcross(page, views));
+	await page.close();
+
+	const before = await rowsAcross(await openOriginal(site, far), views);
+	expectFalseCoast(sea, new Map([...before].filter(([name]) => name.startsWith('-'))));
+}, 120_000);
+
+/** Whether a coast is seen in the middle of a picture, at most 3 pixels from it. */
+function showsCoast(picture: Picture, land: Colour, sea: Colour): boolean {
+	const middle = (picture.length - 1) / 2;
+	const near = picture
+		.slice(middle - 3, middle + 4)
+		.flatMap((row) => row.slice(middle - 3, middle + 4));
+	// A coast is brighter than both land and sea.
+	return near.some((pixel) => difference(pixel, sea) > 20 && difference(pixel, land) > 40);
+}
+
+test('without tiles there is only sea at 180° too, with the coasts of Asia, Fiji and Antarctica', async ({
 	startSite
 }) => {
 	const page = await openBare(await startSite());
-	for (const view of VIEWS) await expectSea(page, view, () => false);
+	const [land, sea] = [await token(page, 'background'), await token(page, 'surface-raised')];
+
+	expectSea(VIEWS, sea, await rowsAcross(page, VIEWS));
 	for (const latitude of [68.96, -16.56, -84.71]) {
 		await turnTo(page, [180, latitude], 5);
-		const [seen] = await look(page, [[180, latitude]], 30);
-		expect(seen?.covered).toEqual(seen?.bare);
+		const [seen = []] = await look(page, [[180, latitude]], 5);
+		expect(showsCoast(seen, land, sea), String(latitude)).toBe(true);
 	}
+}, 120_000);
+
+/** Where the sea north of Bilbao is cut, from the coast to 45.09° north. In tiles of level 6 it is open. */
+const CUT = -2.8125;
+
+test('there is only sea north of Bilbao, at every level and while a tile is enlarged', async ({
+	startSite
+}) => {
+	const site = await startSite();
+	const near = await savedTiles({ near: true });
+	// Without the tiles of higher levels MapLibre enlarges that of level 6.
+	const only6 = near.filter(([address]) => !/\/(7|8|9|10)\/\d+\/\d+\.pbf$/.test(String(address)));
+	const reach = 30;
+	const places = [6, 6.5, 6.95, 7, 7.5, 8, 9, 10, 11, 12].flatMap((zoom) =>
+		(zoom < 8 ? [44.9, 44.5, 44, 43.6] : [43.55, 43.5]).map((latitude) => ({ zoom, latitude }))
+	);
+
+	async function rowsOf(page: Page) {
+		const rows = new Map<string, readonly Colour[]>();
+		for (const { zoom, latitude } of places) {
+			const at: Place = [CUT, latitude];
+			await turnTo(page, at, zoom);
+			const [picture] = await look(page, [at], reach);
+			rows.set(`${latitude}°, level ${zoom}`, picture?.[reach] ?? []);
+		}
+		return rows;
+	}
+
+	for (const tiles of [near, only6]) {
+		const page = await openBare(site, tiles);
+		const sea = await token(page, 'surface-raised');
+		for (const [name, row] of await rowsOf(page)) {
+			expect(row, name).toHaveLength(2 * reach + 1);
+			expect(
+				row.filter((pixel) => !isSame(pixel, sea)),
+				name
+			).toEqual([]);
+		}
+		await page.close();
+	}
+
+	const original = await openOriginal(site, only6);
+	expectFalseCoast(await token(original, 'surface-raised'), await rowsOf(original));
 }, 120_000);
 
 interface Coasts {
 	readonly name: string;
-	/** Where they meet 180° in these tiles. */
+	readonly longitude: number;
+	/** Where they meet the cut in these tiles. */
 	readonly latitudes: readonly number[];
+	/** Up to just before the next level, where a tile is largest. */
 	readonly levels: readonly number[];
-	/** Above level 6 no exact tile is saved west of 180°. */
-	readonly onlyEast?: boolean;
+	/** The false coast ends here in these tiles, and only the pixels beside it may change. */
+	readonly hasFalseCoast?: boolean;
 }
 
-// Up to just before the next level, where a strip is widest.
 const COASTS: readonly Coasts[] = [
 	{
 		name: 'all',
+		longitude: 180,
 		latitudes: [71.51, 70.83, 68.96, 64.98, -16.09, -16.55, -84.71],
-		levels: [1, 1.95]
+		levels: [1, 1.95],
+		hasFalseCoast: true
 	},
-	{ name: 'Antarctica', latitudes: [-84.352], levels: [2, 2.95, 4, 4.95, 5, 5.95] },
-	{ name: 'Fiji', latitudes: [-16.15, -16.784, -16.962], levels: [3, 3.95] },
-	{ name: 'Wrangel Island and Chukotka', latitudes: [71.537, 70.994, 68.984], levels: [4, 4.95] },
-	{ name: 'Fiji', latitudes: [-16.149, -16.786, -16.965], levels: [5, 5.95] },
-	{ name: 'Ross Ice Shelf', latitudes: [-77.703], levels: [6, 6.95] },
+	{ name: 'Antarctica', longitude: 180, latitudes: [-84.352], levels: [2, 2.95, 4, 4.95, 5, 5.95] },
+	{ name: 'Fiji', longitude: 180, latitudes: [-16.15, -16.784, -16.962], levels: [3, 3.95] },
 	{
 		name: 'Wrangel Island and Chukotka',
+		longitude: 180,
+		latitudes: [71.537, 70.994, 68.984],
+		levels: [4, 4.95]
+	},
+	{ name: 'Fiji', longitude: 180, latitudes: [-16.149, -16.786, -16.965], levels: [5, 5.95] },
+	{ name: 'Ross Ice Shelf', longitude: 180, latitudes: [-77.703], levels: [6, 6.95] },
+	{
+		name: 'Wrangel Island and Chukotka',
+		longitude: 180,
 		latitudes: [71.531, 70.975, 68.977, 65.039],
-		levels: [7, 8],
-		onlyEast: true
+		levels: [7, 8]
 	},
 	{
 		name: 'Fiji',
+		longitude: 180,
 		latitudes: [-16.168, -16.482, -16.528, -16.769, -16.967],
-		levels: [7, 7.95, 8],
-		onlyEast: true
-	}
+		levels: [7, 7.95, 8]
+	},
+	{
+		name: 'Bilbao',
+		longitude: CUT,
+		latitudes: [43.432],
+		levels: [6, 6.95],
+		hasFalseCoast: true
+	},
+	{ name: 'Bilbao', longitude: CUT, latitudes: [43.432], levels: [7, 7.95, 8, 9, 10, 12] }
 ];
 
-test('real coasts have a gap of at most 3 pixels at 180°, and no land gets the colour of the sea', async ({
+test('real coasts stay where they meet a cut, and nothing changes but the false coast', async ({
 	startSite
 }) => {
-	const page = await openBare(await startSite(), await savedTiles({ near: true }));
-	const [land, sea] = [await token(page, 'background'), await token(page, 'surface-raised')];
+	const site = await startSite();
+	const near = await savedTiles({ near: true });
 	const reach = 40;
-	for (const { name, latitudes, levels, onlyEast = false } of COASTS) {
-		// The strips are as wide in the west as in the east.
-		const [first, most] = onlyEast ? [reach, 1] : [0, 3];
-		for (const zoom of levels) {
-			for (const latitude of latitudes) {
-				const at: Place = [180, latitude];
-				await turnTo(page, at, zoom);
-				const [seen] = await look(page, [at], reach);
-				if (!seen) throw new Error('nothing seen');
-				const { covered, bare } = seen;
-
-				const where = `${name}, ${latitude}°, level ${zoom}`;
-				// A coast is brighter than both land and sea.
-				const isCoast = (pixel: Colour) =>
-					difference(pixel, sea) > 20 && difference(pixel, land) > 40;
-				const near = covered
-					.slice(reach - 3, reach + 4)
-					.flatMap((row) => row.slice(Math.max(first, reach - 3), reach + 4));
-				expect(near.some(isCoast), `${where}: coast`).toBe(true);
-
-				const changes = bare.map((row, y) =>
-					row.flatMap((was, x) =>
-						x >= first && difference(was, covered[y]?.[x] ?? []) > 3 ? [{ x, was }] : []
-					)
-				);
-				for (const row of changes) {
-					const columns = row.map(({ x }) => x);
-					const gap = columns.length && Math.max(...columns) - Math.min(...columns) + 1;
-					expect(gap, where).toBeLessThanOrEqual(most);
-				}
-				const onLand = changes.flat().filter(({ was }) => difference(was, land) <= 3);
-				expect(onLand, where).toEqual([]);
-				// Without a false coast, all that changes is where a real one ends.
-				if (zoom >= 2) {
-					expect(changes.filter((row) => row.length > 0).length, where).toBeLessThanOrEqual(3);
+	async function picturesOf(page: Page, coasts: readonly Coasts[]) {
+		const pictures = new Map<string, Picture>();
+		for (const { name, longitude, latitudes, levels } of coasts) {
+			for (const zoom of levels) {
+				for (const latitude of latitudes) {
+					const at: Place = [longitude, latitude];
+					await turnTo(page, at, zoom);
+					const [picture = []] = await look(page, [at], reach);
+					pictures.set(`${name}, ${latitude}°, level ${zoom}`, picture);
 				}
 			}
 		}
+		return pictures;
+	}
+
+	const page = await openBare(site, near);
+	const [land, sea] = [await token(page, 'background'), await token(page, 'surface-raised')];
+	const now = await picturesOf(page, COASTS);
+	await page.close();
+	for (const [name, picture] of now) {
+		expect(showsCoast(picture, land, sea), `${name}: coast`).toBe(true);
+	}
+
+	const before = await picturesOf(
+		await openOriginal(site, near),
+		COASTS.filter(({ hasFalseCoast }) => hasFalseCoast)
+	);
+	for (const [name, picture] of before) {
+		const changes = picture.flatMap((row, y) =>
+			row.flatMap((was, x) => {
+				const is = now.get(name)?.[y]?.[x] ?? [];
+				return isSame(was, is) ? [] : [{ x, was, is }];
+			})
+		);
+		// The line is up to 2 pixels wide, and a real coast that it met can end beside it.
+		expect(
+			changes.filter(({ x }) => Math.abs(x - reach) > 3),
+			name
+		).toEqual([]);
+		expect(
+			changes.filter(({ was }) => isSame(was, land)),
+			`${name}: land`
+		).toEqual([]);
+		expect(
+			changes.filter(({ was, is }) => isSame(was, sea) && !isSame(is, sea)),
+			`${name}: sea`
+		).toEqual([]);
 	}
 }, 120_000);
 
-test('stations at 180° are not covered, and names and borders lie above the cover', async ({
+test('stations at 180° are drawn like others, and names and borders lie above the pole', async ({
 	startSite
 }) => {
 	const elsewhere: Place = [160, -40];
@@ -342,7 +466,7 @@ test('stations at 180° are not covered, and names and borders lie above the cov
 	const sea = await token(page, 'surface-raised');
 	const colourOf = async (at: Place, zoom: number) => {
 		await turnTo(page, at, zoom);
-		return (await look(page, [at], 0))[0]?.covered[0]?.[0] ?? [];
+		return (await look(page, [at], 0))[0]?.[0]?.[0] ?? [];
 	};
 	for (const zoom of [1, 5]) {
 		const wanted = await colourOf(elsewhere, zoom);
@@ -356,7 +480,7 @@ test('stations at 180° are not covered, and names and borders lie above the cov
 	expect(order).toEqual([
 		'land',
 		'sea',
-		'false-coasts',
+		'pole',
 		'border-glow',
 		'borders',
 		'stations',

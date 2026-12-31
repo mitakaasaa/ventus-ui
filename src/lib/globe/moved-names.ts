@@ -5,15 +5,9 @@
 //
 // Not a source and a layer of their own for the moved names: MapLibre gives all names of one layer room
 // before those of the next one, and Fiji would hide its capital.
-import type {
-	AddProtocolAction,
-	addProtocol,
-	AJAXError,
-	RequestParameters,
-	ResourceType
-} from 'maplibre-gl';
 import countryLevels from './country-levels.json';
-import { FieldReader, writeField, writeNumbers } from './protobuf';
+import { FieldReader, joinBytes, writeField, writeNumbers } from './protobuf';
+import { FEATURE, isLayer, LAYER, TILE, type TileId } from './vector-tile';
 
 /** From which level the name of a country fits into it, in each language; `null` if at none. */
 export interface CountryName {
@@ -28,12 +22,6 @@ export interface CountryName {
 		readonly 'name:en': string;
 		readonly 'name:ru': string;
 	};
-}
-
-interface TileId {
-	readonly z: number;
-	readonly x: number;
-	readonly y: number;
 }
 
 const moved = Object.entries<CountryName>(countryLevels).flatMap(([code, { moved: to }]) => {
@@ -63,10 +51,10 @@ function namesIn({ z, x, y }: TileId): MovedName[] {
 	);
 }
 
-/** The numbers of the fields in a vector tile: https://github.com/mapbox/vector-tile-spec, 2.1. */
-const TILE = { layer: 3 };
-const LAYER = { name: 1, feature: 2, key: 3, value: 4, extent: 5, version: 15 };
-const FEATURE = { tags: 2, type: 3, geometry: 4 };
+/** Whether `withMovedNames` changes this tile. */
+export const hasMovedNames = (id: TileId): boolean => namesIn(id).length > 0;
+
+/** The numbers of the fields of a value. */
 const VALUE = { text: 1, number: 5 };
 const POINT = 1;
 /** One step to a place. */
@@ -77,14 +65,6 @@ const NEW_LAYER = [
 	...writeField(LAYER.extent, 4096),
 	...writeField(LAYER.version, 2)
 ];
-
-function isPlaces(layer: Uint8Array): boolean {
-	const field = new FieldReader(layer);
-	while (field.next()) {
-		if (field.number === LAYER.name) return new TextDecoder().decode(field.bytes) === 'place';
-	}
-	return false;
-}
 
 /** What has to be added to a layer `place` so that it has these names. */
 function fieldsFor(names: readonly MovedName[], { z, x, y }: TileId, layer: Uint8Array): number[] {
@@ -130,56 +110,13 @@ export function withMovedNames(tile: Uint8Array<ArrayBuffer>, id: TileId): Uint8
 		let layer: Uint8Array = Uint8Array.from(NEW_LAYER);
 		const field = new FieldReader(tile);
 		while (field.next()) {
-			if (field.number !== TILE.layer || !isPlaces(field.bytes)) continue;
+			if (field.number !== TILE.layer || !isLayer('place', field.bytes)) continue;
 			({ start, end, bytes: layer } = field);
 		}
 		const added = Uint8Array.from(fieldsFor(names, id, layer));
-		const head = writeNumbers([TILE.layer * 8 + 2, layer.length + added.length]);
-		const parts = [tile.subarray(0, start), head, layer, added, tile.subarray(end)];
-		const whole = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
-		let at = 0;
-		for (const part of parts) {
-			whole.set(part, at);
-			at += part.length;
-		}
-		return whole;
+		const head = Uint8Array.from(writeNumbers([TILE.layer * 8 + 2, layer.length + added.length]));
+		return joinBytes([tile.subarray(0, start), head, layer, added, tile.subarray(end)]);
 	} catch {
 		return tile;
 	}
-}
-
-/** The start of the addresses that MapLibre has to load with `loadTile` below. */
-const PROTOCOL = 'moved-names';
-
-/** Which tile an address asks for: it has the three numbers in a row, as with OpenFreeMap. */
-function tileAt(address: string): TileId | undefined {
-	const [, z, x, y] = /\/(\d+)\/(\d+)\/(\d+)(?=[.@?]|$)/.exec(address) ?? [];
-	return y === undefined ? undefined : { z: Number(z), x: Number(x), y: Number(y) };
-}
-
-/** For `transformRequest` of the map. Only tiles that get a name take the way through this file. */
-export function requestTile(address: string, type?: ResourceType): RequestParameters | undefined {
-	const id = type === 'Tile' ? tileAt(address) : undefined;
-	return id && namesIn(id).length > 0 ? { url: `${PROTOCOL}://${address}` } : undefined;
-}
-
-/** Makes MapLibre load the tiles of `requestTile`. Errors are those of MapLibre itself. */
-export function addMovedNames(maplibre: {
-	readonly addProtocol: typeof addProtocol;
-	readonly AJAXError: typeof AJAXError;
-}): void {
-	const loadTile: AddProtocolAction = async ({ url, headers }, { signal }) => {
-		const address = url.slice(`${PROTOCOL}://`.length);
-		const answer = await fetch(address, { headers, signal }).catch((error: unknown) => {
-			if (signal.aborted) throw error;
-			throw new maplibre.AJAXError(0, String(error), address, new Blob());
-		});
-		if (!answer.ok) {
-			throw new maplibre.AJAXError(answer.status, answer.statusText, address, await answer.blob());
-		}
-		const tile = new Uint8Array(await answer.arrayBuffer());
-		const id = tileAt(address);
-		return { data: (id ? withMovedNames(tile, id) : tile).buffer };
-	};
-	maplibre.addProtocol(PROTOCOL, loadTile);
 }

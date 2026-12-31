@@ -48,6 +48,19 @@ The folder `near/` was fetched on 2026-12-30 from the same version of the tiles,
 | `7-0-70.pbf.gz` | `7/0/70.pbf` | 180°: Fiji |
 | `7-0-126.pbf.gz` | `7/0/126.pbf` | 180°: Antarctica at 84.7° south, where the coast is in `1-0-1.pbf.gz`. At level 7 there is only land here |
 
+These were fetched on 2026-12-31 from the same version, to find out why there was a straight coast in the sea north of Bilbao, at 2.8125° west. In `6-31-23.pbf.gz` the polygon of the sea has a slit there. In the others it has none.
+
+| File | Path in the address | Contents |
+|---|---|---|
+| `6-31-23.pbf.gz` | `6/31/23.pbf` | the Bay of Biscay and the north of Spain, with the slit in the middle |
+| `7-62-46.pbf.gz` | `7/62/46.pbf` | the sea and the coast west of 2.8125° west |
+| `7-63-46.pbf.gz` | `7/63/46.pbf` | the sea and the coast east of it |
+| `8-125-93.pbf.gz` | `8/125/93.pbf` | the coast near Bilbao, west of it |
+| `8-126-93.pbf.gz` | `8/126/93.pbf` | the coast near Bilbao, east of it |
+| `9-252-187.pbf.gz` | `9/252/187.pbf` | the coast near Bilbao, east of it |
+| `10-503-374.pbf.gz` | `10/503/374.pbf` | the coast near Bilbao, west of it |
+| `10-504-374.pbf.gz` | `10/504/374.pbf` | the coast near Bilbao, east of it |
+
 ### Where the borders are exact
 
 This is what the saved tiles allow, not a bug of the globe. Around Switzerland there is one tile for each level. Inside of it the borders are as fine as the level. Outside, MapLibre enlarges the nearest lower level that is saved, so the borders are coarser and may not meet exactly at the edge of the tile.

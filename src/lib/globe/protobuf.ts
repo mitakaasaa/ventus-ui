@@ -71,3 +71,51 @@ export function writeField(number: number, content: number | string | readonly n
 	const bytes = typeof content === 'string' ? [...new TextEncoder().encode(content)] : content;
 	return [...writeNumbers([number * 8 + BYTES, bytes.length]), ...bytes];
 }
+
+/** The numbers in a row of bytes that `writeNumbers` has written. */
+export function readNumbers(bytes: Uint8Array): number[] {
+	const values: number[] = [];
+	let value = 0;
+	let factor = 1;
+	for (const byte of bytes) {
+		value += (byte % 128) * factor;
+		if (byte < 128) {
+			values.push(value);
+			value = 0;
+			factor = 1;
+		} else factor *= 128;
+	}
+	if (factor > 1) throw new Error('the bytes end in the middle of a number');
+	return values;
+}
+
+export function joinBytes(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+	const whole = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+	let at = 0;
+	for (const part of parts) {
+		whole.set(part, at);
+		at += part.length;
+	}
+	return whole;
+}
+
+/**
+ * A copy of a message with new content for those of its fields for which `change` gives some;
+ * `undefined` if it gives none.
+ */
+export function changeFields(
+	message: Uint8Array,
+	change: (field: FieldReader) => Uint8Array | undefined
+): Uint8Array<ArrayBuffer> | undefined {
+	const parts: Uint8Array[] = [];
+	let copied = 0;
+	const field = new FieldReader(message);
+	while (field.next()) {
+		const content = field.isBytes ? change(field) : undefined;
+		if (!content) continue;
+		const head = writeNumbers([field.number * 8 + BYTES, content.length]);
+		parts.push(message.subarray(copied, field.start), Uint8Array.from(head), content);
+		copied = field.end;
+	}
+	return parts.length > 0 ? joinBytes([...parts, message.subarray(copied)]) : undefined;
+}

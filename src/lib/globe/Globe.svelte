@@ -12,11 +12,11 @@
 	import { asset } from '$app/paths';
 	import { getLanguage } from '../i18n';
 	import { fontFaces, readToken } from '../theme';
+	import { addCorrections, requestTile } from './corrected-tiles';
 	import { drawPlacesExactly } from './exact-places';
 	import { startFlywheel, type Flywheel } from './flywheel';
 	import GlobeEdge from './GlobeEdge.svelte';
 	import { globeTexts } from './messages';
-	import { addMovedNames, requestTile } from './moved-names';
 	import {
 		globeStyle,
 		hideOutlines,
@@ -61,7 +61,7 @@
 		]);
 		// After the build the library does not find its worker by itself.
 		maplibre.setWorkerUrl(workerUrl);
-		addMovedNames(maplibre);
+		addCorrections(maplibre);
 		return maplibre;
 	}
 
