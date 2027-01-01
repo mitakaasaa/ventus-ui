@@ -39,11 +39,12 @@
 	<Globe onready={(created) => (map = created)} bind:creditHeight />
 
 	{#if map && chooser?.chosen}
-		<StationMark {map} place={chooser.chosen} />
+		<StationMark {map} place={chooser.chosen} isFixed={chooser.isFixed} />
 	{/if}
 	<StationPanel
 		loading={loader.state}
 		stations={chooser?.chosen?.stations}
+		isFixed={chooser?.isFixed ?? false}
 		canChoose={map !== undefined}
 		{creditHeight}
 		onretry={() => loader.start()}

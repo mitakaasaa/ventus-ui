@@ -129,7 +129,7 @@ test('stations that arrive before the globe are counted in the panel and wait fo
 	expect(map.addSource).toHaveBeenCalledOnce();
 	expect(map.addLayer).toHaveBeenCalledOnce();
 	expect(screen.getByText('1 station')).toBeTruthy();
-	expect(screen.getByText('Rest the mouse on a point, or tap it')).toBeTruthy();
+	expect(screen.getByText('Point at a station, click to keep it')).toBeTruthy();
 });
 
 test('leaving gives up the loading', async () => {

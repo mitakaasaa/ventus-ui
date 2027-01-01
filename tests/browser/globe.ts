@@ -127,7 +127,7 @@ export function shown(page: Page): Promise<string[]> {
 	});
 }
 
-/** The same once a mouse that stands still now has rested long enough to choose a station. */
+/** The same once a mouse that stands still now has rested long enough to show a station. */
 export async function shownAfterRest(page: Page): Promise<string[]> {
 	await page.evaluate(async () => {
 		await new Promise(requestAnimationFrame);
@@ -136,9 +136,22 @@ export async function shownAfterRest(page: Page): Promise<string[]> {
 	return shown(page);
 }
 
+/** The same once a station that the mouse has just left is no longer shown. */
+export async function shownAfterLeaving(page: Page): Promise<string[]> {
+	await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)));
+	return shown(page);
+}
+
 /** Rests the mouse on a place of the globe, `by` pixels beside it. */
 export async function restAt(page: Page, place: Place, by: Spot = [0, 0]): Promise<string[]> {
 	const [x, y] = await spotOf(page, place);
 	await page.mouse.move(x + by[0], y + by[1]);
 	return shownAfterRest(page);
+}
+
+/** Clicks on a place of the globe, `by` pixels beside it, which fixes a station there. */
+export async function clickAt(page: Page, place: Place, by: Spot = [0, 0]): Promise<string[]> {
+	const [x, y] = await spotOf(page, place);
+	await page.mouse.click(x + by[0], y + by[1]);
+	return shown(page);
 }

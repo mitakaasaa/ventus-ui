@@ -3,6 +3,7 @@ import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import { savedNetwork } from './fake-backend.ts';
 import {
+	clickAt,
 	jump,
 	MIDDLE,
 	networkAt,
@@ -11,12 +12,15 @@ import {
 	overlaps,
 	PARTS,
 	restAt,
+	settle,
 	shown,
+	shownAfterLeaving,
 	shownAfterRest,
 	spotOf,
 	type Place,
 	type Spot
 } from './globe.ts';
+import { pass, steadyClock } from './hand.ts';
 import { FIRST_START, startFirefox, test } from './site.ts';
 import { TILES_URL } from './tiles.ts';
 
@@ -74,39 +78,61 @@ async function countFrames(page: Page): Promise<() => Promise<number>> {
 
 const zoomOf = (page: Page) => page.evaluate(() => window.__ventusMap?.getZoom());
 
-test('a station is in the panel after a rest of 100 ms, at most 100 ms later and without a request', async ({
+/** Notes from now on when the mouse moves and what the panel shows, by the clock of the page. */
+async function watchPanel(page: Page): Promise<() => Promise<{ at: number; what: string }[]>> {
+	await page.evaluate(() => {
+		const notes: { at: number; what: string }[] = [];
+		Object.assign(window, { notes });
+		const note = (what: string) => notes.push({ at: performance.now(), what });
+		addEventListener('pointermove', () => note('mouse'), true);
+		new MutationObserver(() => {
+			const names = [...document.querySelectorAll('.panel h3')].map((name) => name.textContent);
+			note(names.join() || 'empty');
+		}).observe(document.querySelector('.panel') ?? document, { childList: true, subtree: true });
+	});
+	return () =>
+		page.evaluate(() => (Reflect.get(window, 'notes') as { at: number; what: string }[]).splice(0));
+}
+
+test('a station is shown after a rest of 50 ms, and the panel is empty 150 ms after the mouse has left', async ({
 	startSite
 }) => {
 	const page = await openGlobe(await startSite());
 	const { stations } = await savedNetwork();
 	const [station] = stations.filter(({ name }) => name === 'MUENCHEN-STADT');
 	const [x, y] = await spotOf(page, [Number(station?.lon), Number(station?.lat)]);
-	await page.evaluate(() => {
-		const times: { event?: number; drawn?: number } = {};
-		Object.assign(window, { times });
-		addEventListener('pointermove', (event) => (times.event ??= event.timeStamp), true);
-		new MutationObserver(() => {
-			// The next frame begins when the one with the station has been drawn.
-			requestAnimationFrame(() => (times.drawn ??= performance.now()));
-		}).observe(document.querySelector('.panel') ?? document, { childList: true, subtree: true });
-	});
 	const requests: string[] = [];
 	page.on('request', (request) => requests.push(request.url()));
+	// How long the computer takes for a frame does not count: each one is 16 ms.
+	await steadyClock(page);
+	const notes = await watchPanel(page);
 
 	// The first of all, which also has to calculate where the stations are on the screen.
 	await page.mouse.move(x, y);
+	await pass(page, 300);
+	const coming = await notes();
+	// Into the panel: that is off the globe too.
+	await page.mouse.move(100, 700);
+	await pass(page, 300);
+	const going = await notes();
 
-	expect(await shownAfterRest(page)).toContain('MUENCHEN-STADT');
-	const { event, drawn } = await page.evaluate(
-		() => Reflect.get(window, 'times') as { event: number; drawn: number }
-	);
-	// The clocks of the browser are rounded.
-	expect(drawn - event).toBeGreaterThanOrEqual(99);
-	expect(drawn - event).toBeLessThan(200);
+	const [moved, appeared] = coming;
+	expect(coming.map(({ what }) => what)).toEqual([
+		'mouse',
+		expect.stringContaining('MUENCHEN-STADT')
+	]);
+	const rest = Number(appeared?.at) - Number(moved?.at);
+	expect(rest).toBeGreaterThanOrEqual(50);
+	expect(rest).toBeLessThanOrEqual(150);
+	expect(going.map(({ what }) => what)).toEqual(['mouse', 'empty']);
+	const [left, emptied] = going;
+	const stay = Number(emptied?.at) - Number(left?.at);
+	expect(stay).toBeGreaterThanOrEqual(150);
+	expect(stay).toBeLessThanOrEqual(200);
 	expect(requests).toEqual([]);
 });
 
-test('a sweep over 50 stations changes nothing in the panel, and draws no frame of the globe', async ({
+test('a sweep over 50 stations changes nothing in an empty panel nor at a fixed station, and draws no frame', async ({
 	startSite
 }) => {
 	const { stations } = await savedNetwork();
@@ -120,19 +146,17 @@ test('a sweep over 50 stations changes nothing in the panel, and draws no frame 
 	expect(apart.length).toBeGreaterThan(50);
 	const page = await openGlobe(await startSite());
 	await jump(page, MIDDLE, 4);
-	const first = await restAt(page, apart[0] ?? MIDDLE);
-	expect(first).not.toEqual([]);
 	const spots: Spot[] = [];
 	for (const place of apart.slice(1)) spots.push(await spotOf(page, place));
-	const frames = await countFrames(page);
+	await steadyClock(page);
 	await page.evaluate(() => {
 		const changes = { count: 0 };
 		Object.assign(window, { changes });
 		const watch = new MutationObserver((all) => (changes.count += all.length));
-		for (const part of document.querySelectorAll('.panel, .mark')) {
-			const everything = { childList: true, characterData: true, attributes: true };
-			watch.observe(part, { subtree: true, ...everything });
-		}
+		const everything = { childList: true, characterData: true, attributes: true };
+		const panel = document.querySelector('.panel');
+		// The ring is beside the panel.
+		if (panel?.parentElement) watch.observe(panel.parentElement, { subtree: true, ...everything });
 	});
 	const changes = () =>
 		page.evaluate(() => (Reflect.get(window, 'changes') as { count: number }).count);
@@ -140,12 +164,23 @@ test('a sweep over 50 stations changes nothing in the panel, and draws no frame 
 	await sweep(page, spots);
 
 	expect(await changes()).toBe(0);
-	expect(await shown(page)).toEqual(first);
 	// The mouse has stopped on the last one, so it was over stations all the time.
 	const last = await shownAfterRest(page);
 	expect(last).not.toEqual([]);
-	expect(last).not.toEqual(first);
 	expect(await changes()).toBeGreaterThan(0);
+
+	const fixed = await clickAt(page, apart[0] ?? MIDDLE);
+	expect(fixed).not.toEqual([]);
+	expect(fixed).not.toEqual(last);
+	const before = await changes();
+	// After a click MapLibre draws a frame of its own.
+	await settle(page);
+	const frames = await countFrames(page);
+
+	await sweep(page, spots);
+
+	expect(await shownAfterRest(page)).toEqual(fixed);
+	expect(await changes()).toBe(before);
 	expect(await frames()).toBe(0);
 });
 
@@ -252,23 +287,22 @@ test.for([
 		await page.waitForSelector(PARTS.message);
 		await jump(page, MIDDLE, 3);
 		const choose = async (place: Place) =>
-			input === 'touch' ? tapAt(page, await spotOf(page, place)) : restAt(page, place);
+			input === 'touch' ? tapAt(page, await spotOf(page, place)) : clickAt(page, place);
 		const measure = () =>
 			page.evaluate(() => {
 				const [panel, scale] = ['.scale', '.scale section'].map((one) =>
 					document.querySelector(one)
 				);
 				if (!panel || !scale) throw new Error('no panel');
-				const range = document.createRange();
 				const hint = panel.querySelector(':scope > p');
-				if (hint) range.selectNodeContents(hint);
+				const lineHeight = hint ? parseFloat(getComputedStyle(hint).lineHeight) : 1;
 				const { left, top, width } = panel.getBoundingClientRect();
 				const { bottom } = (panel.closest('.panel') ?? panel).getBoundingClientRect();
 				const { scrollWidth, scrollHeight } = document.documentElement;
 				return {
 					place: { left, top, width, scale: scale.getBoundingClientRect().width },
 					bottom,
-					hintLines: range.getClientRects().length,
+					hintLines: Math.round((hint?.getBoundingClientRect().height ?? 0) / lineHeight),
 					window: [scrollWidth, scrollHeight]
 				};
 			});
@@ -346,43 +380,142 @@ async function expectReadable(page: Page, scrolling: string, name: string): Prom
 	expect(lines.atEnd.after, name).toBe(0);
 }
 
-test('the last station stays when the mouse leaves it, and when the globe is turned and zoomed', async ({
-	startSite
-}) => {
-	const network = await networkAt(here);
-	const page = await openGlobe(await startSite({ network }));
-	const view = () =>
-		page.evaluate(() => [window.__ventusMap?.getCenter().lng, window.__ventusMap?.getZoom()]);
-	expect(await restAt(page, MIDDLE)).toEqual(['here']);
-
-	expect(await restAt(page, MIDDLE, [-60, 0])).toEqual(['here']);
-	for (const goal of ['header', '.panel']) {
-		const box = await (await page.$(goal))?.boundingBox();
-		if (!box) throw new Error(`no ${goal}`);
-		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-		expect(await shownAfterRest(page), goal).toEqual(['here']);
-	}
-
-	const [longitude, zoom] = await view();
+/** Presses on a place of the globe, moves the mouse through these distances from it, and lets go. */
+async function drag(page: Page, from: Place, by: readonly Spot[]): Promise<void> {
+	const [x, y] = await spotOf(page, from);
 	await moving(page, async () => {
-		const [x, y] = await spotOf(page, MIDDLE);
 		await page.mouse.move(x, y);
 		await page.mouse.down();
-		await page.mouse.move(x - 60, y, { steps: 4 });
-		expect(await shown(page)).toEqual(['here']);
+		for (const [right, down] of by) await page.mouse.move(x + right, y + down);
 		await beforeLettingGo();
 		await page.mouse.up();
 	});
-	expect((await view())[0]).not.toBe(longitude);
-	expect(await shownAfterRest(page)).toEqual(['here']);
-	await moving(page, () => page.mouse.wheel({ deltaY: -120 }));
-	expect((await view())[1]).not.toBe(zoom);
-	expect(await shownAfterRest(page)).toEqual(['here']);
-});
+}
 
-test('Escape and the button close the station but not the scale, until the mouse has left the point', async ({
+const isFixed = async (page: Page) => (await page.$(CLOSE)) !== null;
+
+test('a station that is only pointed at goes when the mouse leaves it or the globe starts to turn', async ({
 	startSite
 }) => {
+	const beside: Place = [MIDDLE[0] + 6, MIDDLE[1]];
+	const network = await networkAt({ ...here, beside: { at: beside } });
+	const page = await openGlobe(await startSite({ network }));
+	await jump(page, MIDDLE, 4);
+
+	for (const leave of [
+		() => restAt(page, MIDDLE, [0, 60]),
+		() => page.mouse.move(100, 700),
+		() => page.hover('header')
+	]) {
+		expect(await restAt(page, MIDDLE)).toEqual(['here']);
+		expect(await isFixed(page)).toBe(false);
+		await leave();
+		expect(await shownAfterLeaving(page)).toEqual([]);
+		expect(await page.$('.mark')).toBeNull();
+	}
+
+	expect(await restAt(page, MIDDLE)).toEqual(['here']);
+	expect(await restAt(page, beside)).toEqual(['beside']);
+
+	// The hand takes the station with it, so the mouse does not leave it.
+	await page.mouse.down();
+	const [x, y] = await spotOf(page, beside);
+	await page.mouse.move(x + 2, y);
+	expect(await shown(page)).toEqual(['beside']);
+	await page.mouse.move(x + 20, y);
+	await page.waitForFunction(() => window.__ventusMap?.isMoving());
+	expect(await shown(page)).toEqual([]);
+	await page.mouse.up();
+});
+
+test('a click fixes a station until another click, whatever the mouse points at and however the globe moves', async ({
+	startSite
+}) => {
+	const beside: Place = [MIDDLE[0] + 6, MIDDLE[1]];
+	const network = await networkAt({ ...here, beside: { at: beside } });
+	const page = await openGlobe(await startSite({ network }));
+	await jump(page, MIDDLE, 4);
+	const view = () =>
+		page.evaluate(() => [window.__ventusMap?.getCenter().lng, window.__ventusMap?.getZoom()]);
+
+	// A drag from a station is no click, also if it ends where it began.
+	await drag(page, MIDDLE, [[40, 0]]);
+	expect(await shown(page)).toEqual([]);
+	await drag(page, MIDDLE, [
+		[40, 0],
+		[0, 0]
+	]);
+	expect(await isFixed(page)).toBe(false);
+
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
+	expect(await isFixed(page)).toBe(true);
+	expect(await restAt(page, beside)).toEqual(['here']);
+	await page.mouse.move(100, 700);
+	expect(await shownAfterLeaving(page)).toEqual(['here']);
+
+	const [longitude, zoom] = await view();
+	await drag(page, beside, [
+		[20, 0],
+		[60, 0]
+	]);
+	expect((await view())[0]).not.toBe(longitude);
+	await moving(page, () => page.mouse.wheel({ deltaY: -120 }));
+	expect((await view())[1]).not.toBe(zoom);
+	// A double click on a free place.
+	const [x, y] = await spotOf(page, MIDDLE);
+	await moving(page, () => page.mouse.click(x, y + 100, { count: 2 }));
+	expect(Number((await view())[1])).toBeGreaterThan(Number(zoom) + 0.9);
+	expect(await shownAfterLeaving(page)).toEqual(['here']);
+	expect(await isFixed(page)).toBe(true);
+
+	expect(await clickAt(page, beside)).toEqual(['beside']);
+	expect(await isFixed(page)).toBe(true);
+	expect(await clickAt(page, beside, [0, 60])).toEqual([]);
+});
+
+test('a flick between two frames of the globe is no click, and the glide after it keeps a fixed station', async ({
+	startSite
+}) => {
+	const beside: Place = [MIDDLE[0] + 6, MIDDLE[1]];
+	const network = await networkAt({ ...here, beside: { at: beside } });
+	const page = await openGlobe(await startSite({ network }));
+	await jump(page, MIDDLE, 4);
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
+	const [x, y] = await spotOf(page, beside);
+
+	const moved = await page.evaluate(
+		async (x, y) => {
+			const map = window.__ventusMap;
+			const canvas = map?.getCanvas();
+			if (!map || !canvas) throw new Error('no map');
+			await new Promise(requestAnimationFrame);
+			const before = map.getCenter().lng;
+			const send = (type: string, by: number, buttons: number) => {
+				const init = { bubbles: true, cancelable: true, buttons, clientX: x + by, clientY: y };
+				const pointer = { ...init, isPrimary: true, pointerType: 'mouse' };
+				canvas.dispatchEvent(
+					type.startsWith('mouse') ? new MouseEvent(type, init) : new PointerEvent(type, pointer)
+				);
+			};
+			send('mousedown', 0, 1);
+			send('mousemove', 9, 1);
+			send('mouseup', 9, 0);
+			const wasDrawn = map.getCenter().lng !== before;
+			send('click', 9, 0);
+			await new Promise(requestAnimationFrame);
+			await new Promise(requestAnimationFrame);
+			return { wasDrawn, turned: map.getCenter().lng !== before };
+		},
+		x,
+		y
+	);
+
+	expect(moved).toEqual({ wasDrawn: false, turned: true });
+	expect(await shown(page)).toEqual(['here']);
+	expect(await isFixed(page)).toBe(true);
+});
+
+test('Escape and the button empty the panel but not the scale', async ({ startSite }) => {
 	const network = await networkAt(here);
 	const page = await openGlobe(await startSite({ network }));
 	const byKeyboard = async () => {
@@ -394,7 +527,7 @@ test('Escape and the button close the station but not the scale, until the mouse
 	};
 
 	for (const close of [() => page.keyboard.press('Escape'), byKeyboard]) {
-		expect(await restAt(page, MIDDLE)).toEqual(['here']);
+		expect(await clickAt(page, MIDDLE)).toEqual(['here']);
 		expect(await page.$eval(CLOSE, (button) => button.ariaLabel)).toBe('Close the station');
 
 		await close();
@@ -406,28 +539,16 @@ test('Escape and the button close the station but not the scale, until the mouse
 		await restAt(page, MIDDLE, [-60, 0]);
 	}
 
-	expect(await restAt(page, MIDDLE)).toEqual(['here']);
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
 	await page.click(CLOSE);
 	expect(await shown(page)).toEqual([]);
 });
 
-test('on the way into the panel the station stays, unless the mouse rests on another', async ({
-	startSite
-}) => {
-	const between: Place = [MIDDLE[0] - 6, MIDDLE[1] + 2];
-	const network = await networkAt({ ...longAt(MIDDLE), between: { at: between } });
+test('a fixed station can be read to its end, and its links can be used', async ({ startSite }) => {
+	const network = await networkAt(longAt(MIDDLE));
 	const page = await openGlobe(await startSite({ network }));
-	await jump(page, MIDDLE, 4);
-	const spots = [await spotOf(page, MIDDLE), await spotOf(page, between)] as const;
-	expect(await restAt(page, MIDDLE)).toEqual(LONG_NAMES);
-
-	const [[x, y], [toX, toY]] = spots;
-	const way = Array.from({ length: 21 }, (_, i) => i / 10);
-	await sweep(
-		page,
-		way.map((part) => [x + (toX - x) * part, y + (toY - y) * part] as const)
-	);
-	expect(await shown(page)).toEqual(LONG_NAMES);
+	expect(await clickAt(page, MIDDLE)).toEqual(LONG_NAMES);
+	await settle(page);
 
 	// The panel scrolls to its end, and the globe is not zoomed there either.
 	const frames = await countFrames(page);
@@ -441,7 +562,7 @@ test('on the way into the panel the station stays, unless the mouse rests on ano
 	await page.mouse.wheel({ deltaY: 100_000 });
 	await expect.poll(left).toBeLessThan(1);
 	await page.mouse.wheel({ deltaY: 500 });
-	expect(await shownAfterRest(page)).toEqual(LONG_NAMES);
+	expect(await shownAfterLeaving(page)).toEqual(LONG_NAMES);
 	expect(await zoomOf(page)).toBe(zoom);
 	expect(await frames()).toBe(0);
 
@@ -451,9 +572,18 @@ test('on the way into the panel the station stays, unless the mouse rests on ano
 	if (!link || !box) throw new Error('no link in the panel');
 	await page.mouse.move(box.x + 5, box.y + box.height / 2);
 	expect(await link.evaluate((a) => a.matches(':hover'))).toBe(true);
-	expect(await shownAfterRest(page)).toEqual(LONG_NAMES);
+});
 
-	expect(await restAt(page, between)).toEqual(['between']);
+test('in a narrow window the mouse opens a station by a click only, so that it does not flicker', async ({
+	startSite
+}) => {
+	const network = await networkAt(here);
+	const page = await openGlobe(await startSite({ network }), { width: 600, height: 700 });
+
+	expect(await restAt(page, MIDDLE)).toEqual([]);
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
+	// The station covers the lower half of the globe now.
+	expect(await clickAt(page, MIDDLE, [60, -60])).toEqual([]);
 });
 
 test('a tap chooses a station, also a little beside it, and a tap elsewhere on the globe closes it', async ({

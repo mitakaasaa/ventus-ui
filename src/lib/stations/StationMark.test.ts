@@ -7,7 +7,7 @@ import { expect, test, vi } from 'vitest';
 import StationMark from './StationMark.svelte';
 
 /** A map on which a degree is 10 pixels. It can be turned, and has nothing that asks for a frame. */
-function open(place = { lon: 5, lat: -5 }) {
+function open({ place = { lon: 5, lat: -5 }, isFixed = false } = {}) {
 	const map = {
 		middle: { lng: 0, lat: 0 },
 		draw: undefined as (() => void) | undefined,
@@ -25,7 +25,7 @@ function open(place = { lon: 5, lat: -5 }) {
 			return { unsubscribe: () => (map.draw = undefined) };
 		}
 	};
-	const view = render(StationMark, { props: { map: map as unknown as GlobeMap, place } });
+	const view = render(StationMark, { props: { map: map as unknown as GlobeMap, place, isFixed } });
 	const ring = view.container.querySelector('svg');
 	if (!ring) throw new Error('no ring');
 	return { map, ring, ...view };
@@ -60,6 +60,22 @@ test('another place moves the ring at once', async () => {
 	await rerender({ place: { lon: 1, lat: -2 } });
 
 	expect(ring.style.transform).toBe('translate(10px, 20px)');
+});
+
+test('the ring of a fixed station has another shape and glows, at the same place', async () => {
+	const { map, ring, rerender } = open();
+	const look = () => [ring.querySelector('path')?.getAttribute('d'), ring.classList.value];
+	const [shape, classes] = look();
+	expect(classes).not.toContain('shadow-glow');
+
+	await rerender({ isFixed: true });
+
+	expect(look()[0]).not.toBe(shape);
+	expect(look()[1]).toContain('shadow-glow');
+	expect(ring.style.transform).toBe('translate(50px, 50px)');
+	map.middle = { lng: 2, lat: 1 };
+	map.draw?.();
+	expect(ring.style.transform).toBe('translate(30px, 60px)');
 });
 
 test('without the ring nothing listens to the map', () => {

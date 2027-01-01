@@ -3,13 +3,13 @@
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
 import {
+	clickAt,
 	jump,
 	MIDDLE,
 	networkAt,
 	openGlobe,
 	overlaps,
 	PARTS,
-	restAt,
 	settle,
 	shown,
 	spotOf,
@@ -99,7 +99,7 @@ test('the glass has an edge and a colour that stand out from land, sea and backg
 	startSite
 }) => {
 	const page = await openGlobe(await startSite({ network: await fiveAt(MIDDLE) }));
-	expect(await restAt(page, MIDDLE)).toEqual(FIVE);
+	expect(await clickAt(page, MIDDLE)).toEqual(FIVE);
 	expect(await glasses(page)).toEqual(['panel']);
 	expect(await cornersOf(page, ['.panel'])).toEqual(['12px']);
 	const { right, top } = await boxOf(page, '.panel');
@@ -276,12 +276,18 @@ test.for(['en', 'ru'])(
 		expect(await page.$('.station')).toBeNull();
 		expect(await touchable()).toEqual(['zoom', 'credit']);
 		expect(await overlaps(page, PARTS)).toEqual([]);
+		// What to do, in one line that fits this window.
+		expect(await page.$eval('.scale > p', (hint) => (hint as HTMLElement).innerText)).toBe(
+			language === 'en'
+				? 'Click or tap a point to see its station'
+				: 'Нажмите на точку, чтобы увидеть станцию'
+		);
 	}
 );
 
 test('a change of the width across 640 pixels keeps the open station', async ({ startSite }) => {
 	const page = await openGlobe(await startSite({ network: await fiveAt(MIDDLE) }));
-	expect(await restAt(page, MIDDLE)).toEqual(FIVE);
+	expect(await clickAt(page, MIDDLE)).toEqual(FIVE);
 	await page.$eval('.panel h3', (opened) => Object.assign(window, { opened }));
 
 	for (const [width, glass] of [

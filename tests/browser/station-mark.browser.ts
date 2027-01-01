@@ -1,7 +1,17 @@
 // The ring around the chosen station, compared with the pixels of its point, on the built site.
 import type { Page } from 'puppeteer-core';
 import { expect } from 'vitest';
-import { jump, MIDDLE, networkAt, openGlobe, OPPOSITE, restAt, settle, spotOf } from './globe.ts';
+import {
+	clickAt,
+	jump,
+	MIDDLE,
+	networkAt,
+	openGlobe,
+	OPPOSITE,
+	restAt,
+	settle,
+	spotOf
+} from './globe.ts';
 import { atRest, gesture } from './hand.ts';
 import { FIRST_START, startFirefox, test } from './site.ts';
 
@@ -93,7 +103,7 @@ test('the ring is on its point in every frame of a turn, a glide and a zoom', as
 }) => {
 	const network = await networkAt({ here: { at: MIDDLE, temperature: 25 } });
 	const page = await openGlobe(await startSite({ network }));
-	expect(await restAt(page, MIDDLE)).toEqual(['here']);
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
 	const read = await watchRing(page);
 
 	const hand = await gesture(page, 'mouse', { from: [640, 430], speed: [250, -80], moving: 400 });
@@ -116,7 +126,7 @@ test('also where MapLibre goes over from the globe to a flat map', async ({ star
 	const network = await networkAt({ here: { at: MIDDLE, temperature: 25 } });
 	const page = await openGlobe(await startSite({ network }), { width: 1920, height: 1080 });
 	await jump(page, MIDDLE, 10.3);
-	expect(await restAt(page, MIDDLE)).toEqual(['here']);
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
 	const read = await watchRing(page);
 	// On the way to a corner. In the middle of the map every way to draw the globe gives the same place.
 	await page.evaluate(() => window.__ventusMap?.panBy([-277, 141], { animate: false }));
@@ -162,7 +172,7 @@ test('the ring is hidden behind the globe, comes back, and never makes the page 
 }) => {
 	const network = await networkAt({ here: { at: MIDDLE, temperature: 25 } });
 	const page = await openGlobe(await startSite({ network }));
-	expect(await restAt(page, MIDDLE)).toEqual(['here']);
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
 	const visibility = () => page.$eval('.mark', (ring) => getComputedStyle(ring).visibility);
 	expect(await visibility()).toBe('visible');
 
@@ -194,4 +204,26 @@ test('the ring is hidden behind the globe, comes back, and never makes the page 
 		return [scrollWidth, scrollHeight];
 	});
 	expect(size).toEqual([1280, 800]);
+});
+
+test('the ring of a fixed station looks different from that of one that is only pointed at', async ({
+	startSite
+}) => {
+	const network = await networkAt({ here: { at: MIDDLE, temperature: 25 } });
+	const page = await openGlobe(await startSite({ network }));
+	const ring = async () => {
+		const [x, y] = await spotOf(page, MIDDLE);
+		const clip = { x: x - 16, y: y - 16, width: 32, height: 32 };
+		const box = await page.$eval('.mark', (one) => one.getBoundingClientRect().toJSON());
+		return { box, picture: await page.screenshot({ encoding: 'base64', clip }) };
+	};
+
+	expect(await restAt(page, MIDDLE)).toEqual(['here']);
+	const pointed = await ring();
+	expect((await ring()).picture).toBe(pointed.picture);
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
+	const fixed = await ring();
+
+	expect(fixed.picture).not.toBe(pointed.picture);
+	expect(fixed.box).toEqual(pointed.box);
 });
