@@ -70,7 +70,8 @@ test('large countries have their name on land, once, in both languages', async (
 		['ID', 'Indonesia', 'Индонезия'],
 		['GB', 'United Kingdom', 'Великобритания']
 	] as const) {
-		const level = levels[country]?.en ?? NaN;
+		// The first one with the name in both languages.
+		const level = Math.max(levels[country]?.en ?? NaN, levels[country]?.ru ?? NaN);
 		await jump(page, placeOf(country), level);
 		await expectName(country, level, en);
 		await page.click('header button[lang=ru]');
@@ -85,10 +86,13 @@ test('no country has its name twice, wherever one looks', async ({ startSite }) 
 
 	const views: [Place, number][] = [
 		...[-150, -90, -30, 30, 90, 150].map((lng): [Place, number] => [[lng, 10], 1]),
-		[[-70, -20], 3],
-		[[35, -10], 3],
+		[[-70, -20], 4],
+		[[-77, 20], 5],
+		[[35, -10], 4],
 		[[15, 48], 3],
-		[[110, 10], 3]
+		[[105, 20], 4],
+		[[113, 3], 4],
+		[[123, 10], 5]
 	];
 	for (const [middle, level] of views) {
 		await jump(page, middle, level);
@@ -108,14 +112,14 @@ test('a more important city still comes before a country with a moved name', asy
 }) => {
 	const page = await openGlobe(await startSite(), { answers: await savedTiles({ near: true }) });
 	const namesAt = async (level: number) => {
-		await jump(page, placeOf('WS'), level);
+		await jump(page, placeOf('FJ'), level);
 		return (await drawnNames(page)).map((name) => name.of);
 	};
 
 	// Here there is room only for one of them.
 	const near = await namesAt(5);
-	expect(near).toContain('Apia');
-	expect(near).not.toContain('WS');
+	expect(near).toContain('Suva');
+	expect(near).not.toContain('FJ');
 
-	expect(await namesAt(6.5)).toEqual(expect.arrayContaining(['Apia', 'WS']));
+	expect(await namesAt(6.5)).toEqual(expect.arrayContaining(['Suva', 'FJ']));
 });
