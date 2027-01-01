@@ -93,9 +93,10 @@ function namedPlaces(lang: Lang): FilterSpecification {
 }
 
 /**
- * Where the name of a country may stand that is larger than the country: at its point, else above or
- * below it, because the capital is often so near that there is no room for both. All other names stay
- * at their point; MapLibre would hide them if they had no place here.
+ * Where the name of a country may stand that is named before it fits: at its point, else above or below
+ * it, because the capital is often so near that there is no room for both. It keeps this choice where it
+ * fits, or it would move on the way there. All other names stay at their point; MapLibre would hide
+ * them if they had no place here.
  *
  * The gap, in units of the size of the text, is just enough for a city at the same point. A city that
  * lies a little to one side takes the room there, so the name stands on the other side. Zooming in
@@ -103,20 +104,12 @@ function namedPlaces(lang: Lang): FilterSpecification {
  */
 function namesBeside(lang: Lang): ExpressionSpecification {
 	const gap = 1.1;
-	const sides = ['center', [0, 0], 'bottom', [0, -gap], 'top', [0, gap]];
-	const at = (level: number): ExpressionSpecification => [
+	return [
 		'case',
-		['all', isCountry, ['>', fittingLevel(lang, MAX_ZOOM + 1), level]],
-		['literal', sides],
+		['all', isCountry, ['>', fittingLevel(lang, MAX_ZOOM + 1), ALL_COUNTRIES_FROM]],
+		['literal', ['center', [0, 0], 'bottom', [0, -gap], 'top', [0, gap]]],
 		['literal', ['center', [0, 0]]]
 	];
-	const later = Array.from({ length: MAX_ZOOM - 1 - ALL_COUNTRIES_FROM }, (_, i) => {
-		const level = ALL_COUNTRIES_FROM + 1 + i;
-		return [level, at(level)] as const;
-	});
-	// The closest level has no step of its own: country-levels.json has it also for names of which it is
-	// in doubt whether they fit. They would lose their place for the last bit of the way.
-	return ['step', ['zoom'], at(ALL_COUNTRIES_FROM), ...later.flat()] as ExpressionSpecification;
 }
 
 // Borders at sea are left out.

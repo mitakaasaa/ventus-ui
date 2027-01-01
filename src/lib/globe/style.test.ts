@@ -228,8 +228,17 @@ describe('what is drawn', () => {
 			}
 		});
 
-		test('only a name that is larger than its country may stand above or below its point', () => {
-			const levelsBeside = (properties: Properties, lang: Lang) => {
+		test.each<[string, Properties, boolean]>([
+			['Switzerland, which has level 5', { class: 'country', iso_a2: 'CH' }, false],
+			['Luxembourg, which has level 9', { class: 'country', iso_a2: 'LU' }, false],
+			['Andorra, which has level 10', { class: 'country', iso_a2: 'AD' }, true],
+			['Anguilla, which has level 11', { class: 'country', iso_a2: 'AI', moved: 1 }, true],
+			['the Maldives, which have level 12', { class: 'country', iso_a2: 'MV', moved: 1 }, true],
+			['Vatican City, which fits at no level', { class: 'country', iso_a2: 'VA' }, true],
+			['a country that is not in the file', { class: 'country', iso_a2: 'XX' }, true],
+			['a city', { class: 'city' }, false]
+		])('%s (%o) may stand above or below its point: %s', (_name, properties, expected) => {
+			for (const lang of ['en', 'ru'] as const) {
 				const { layout } = layer('places', styleIn(lang)) as { layout: Record<string, unknown> };
 				const parsed = createExpression(
 					layout['text-variable-anchor-offset'],
@@ -237,27 +246,16 @@ describe('what is drawn', () => {
 					v8.layout_symbol['text-variable-anchor-offset'] as unknown as StylePropertySpecification
 				);
 				if (parsed.result === 'error') throw new Error(String(parsed.value));
-				return LEVELS.filter((level) => {
-					// Before level 9 such a name is not drawn at all.
-					if (!isDrawn('places', level, properties, lang)) return false;
-					const { values } = parsed.value.evaluate(
-						{ zoom: level },
-						{ type: 'Point', properties }
-					) as { values: unknown[] };
-					expect(values.slice(0, 2)).toEqual(['center', [0, 0]]);
-					return values.length > 2;
-				});
-			};
-			const country = { class: 'country', rank: 1 };
-
-			expect(levelsBeside({ ...country, iso_a2: 'CH' }, 'en')).toEqual([]);
-			expect(levelsBeside({ ...country, iso_a2: 'LU' }, 'ru')).toEqual([]);
-			expect(levelsBeside({ ...country, iso_a2: 'AD' }, 'en')).toEqual([9]);
-			expect(levelsBeside({ ...country, iso_a2: 'MV', moved: 1 }, 'en')).toEqual([9, 10, 11, 12]);
-			expect(levelsBeside({ ...country, iso_a2: 'AI', moved: 1 }, 'en')).toEqual([9, 10]);
-			expect(levelsBeside({ ...country, iso_a2: 'VA' }, 'ru')).toEqual([9, 10, 11, 12]);
-			expect(levelsBeside({ ...country, iso_a2: 'XX' }, 'en')).toEqual([9, 10, 11, 12]);
-			expect(levelsBeside({ class: 'city', rank: 1 }, 'en')).toEqual([]);
+				for (const zoom of [9, 10, 11, 12]) {
+					const { values } = parsed.value.evaluate({ zoom }, { type: 'Point', properties }) as {
+						values: unknown[];
+					};
+					const places = values.filter((value) => typeof value === 'string');
+					expect(places, `${lang} at level ${zoom}`).toEqual(
+						expected ? ['center', 'bottom', 'top'] : ['center']
+					);
+				}
+			}
 		});
 
 		test('a moved name is not shown at its old place, at any level', () => {
