@@ -69,12 +69,14 @@ function open({ moving = false } = {}) {
 			return { unsubscribe: () => listeners.delete(event) };
 		}
 	};
-	const chooser = new StationChooser(map as unknown as GlobeMap, stations);
+	const flywheel = { turned: false };
+	const chooser = new StationChooser(map as unknown as GlobeMap, flywheel, stations);
 	onTestFinished(() => chooser.stop());
 	const fire = (type: string, originalEvent?: Event) => listeners.get(type)?.({ originalEvent });
 	return {
 		chooser,
 		listeners,
+		flywheel,
 		fire,
 		chosen: () => chooser.chosen?.stations.map(({ name }) => name),
 		/** From `movestart` on, as by the arrow keys. */
@@ -129,19 +131,21 @@ interface Press {
 	readonly by?: 'mouse' | 'touch';
 	/** What happens between pressing and letting go. */
 	readonly during?: () => void;
-	/** What the next frame of the map brings, which MapLibre has asked for before the click. */
-	readonly inNextFrame?: () => void;
+	/** What happens between letting go and the click. */
+	readonly beforeClick?: () => void;
+	/** Which click in a row it is. */
+	readonly count?: number;
 }
 
 function click(
 	at: readonly [number, number],
-	{ by = 'mouse', during, inNextFrame }: Press = {}
+	{ by = 'mouse', during, beforeClick, count = 1 }: Press = {}
 ): void {
 	point('pointerdown', at, { pointerType: by });
 	during?.();
-	if (inNextFrame) requestAnimationFrame(inNextFrame);
-	point('click', at, { pointerType: by });
-	vi.advanceTimersToNextFrame();
+	point('pointerup', at, { pointerType: by });
+	beforeClick?.();
+	point('click', at, { pointerType: by, detail: count });
 }
 const tap = (at: readonly [number, number], more: Omit<Press, 'by'> = {}) =>
 	click(at, { ...more, by: 'touch' });
@@ -477,20 +481,40 @@ test('a click on a free place empties the panel, and then pointing shows station
 });
 
 test.each(['mouse', 'touch'] as const)('a turn of the globe is no click (%s)', (by) => {
-	const { chooser, chosen, turn, end } = open();
+	const { chooser, chosen, flywheel, turn, end } = open();
 	const whole = () => {
 		turn();
 		end();
 	};
+	// So quick that the map has drawn nothing of it when the click comes.
+	const flick: Press = {
+		by,
+		during: () => (flywheel.turned = true),
+		beforeClick: () => (flywheel.turned = false)
+	};
 	click(KASTRUP, { by, during: whole });
 	expect(chosen()).toBeUndefined();
-	// So quick that the map has drawn nothing of it when the click comes.
-	click(KASTRUP, { by, inNextFrame: whole });
+	click(KASTRUP, flick);
+	whole();
 	expect(chosen()).toBeUndefined();
 
 	click(KASTRUP, { by });
 	click(NOWHERE, { by, during: whole });
-	click(ROSKILDE, { by, inNextFrame: whole });
+	click(ROSKILDE, flick);
+	click(NOWHERE, flick);
+	expect(chosen()).toEqual(['Kastrup']);
+	expect(chooser.isFixed).toBe(true);
+});
+
+test('a held key that turns the globe again right before or after the click does not take it away', () => {
+	const { chooser, chosen, turn, end } = fixKastrup();
+	turn();
+	click(ROSKILDE, { during: end, beforeClick: turn });
+	expect(chosen()).toEqual(['Roskilde']);
+
+	click(KASTRUP, { during: end });
+	turn();
+	rest();
 	expect(chosen()).toEqual(['Kastrup']);
 	expect(chooser.isFixed).toBe(true);
 });
@@ -499,7 +523,7 @@ test('a click while the wheel still zooms is a click', () => {
 	const { chooser, chosen, fire, zoom } = open();
 	zoom(0, new WheelEvent('wheel'));
 
-	click(KASTRUP, { during: () => fire('move'), inNextFrame: () => fire('move') });
+	click(KASTRUP, { during: () => fire('move'), beforeClick: () => fire('move') });
 
 	expect(chosen()).toEqual(['Kastrup']);
 	expect(chooser.isFixed).toBe(true);
@@ -529,7 +553,9 @@ test.each(['glide', 'zoom'] as const)(
 test('a double click on a free place zooms and keeps the fixed station', () => {
 	const { chooser, chosen, zoom, end } = fixKastrup();
 	click(NOWHERE);
-	click(NOWHERE, { inNextFrame: () => zoom(1, new MouseEvent('dblclick')) });
+	click(NOWHERE, { count: 2 });
+	expect(chosen()).toBeUndefined();
+	zoom(1, new MouseEvent('dblclick'));
 	end();
 
 	expect(chosen()).toEqual(['Kastrup']);
@@ -537,8 +563,9 @@ test('a double click on a free place zooms and keeps the fixed station', () => {
 
 	// Nothing is left of it for the next zoom.
 	click(NOWHERE);
-	moveMouse([91, 10]);
-	zoom(0, new WheelEvent('wheel'));
+	click(NOWHERE);
+	click(NOWHERE, { count: 2 });
+	zoom(0, new MouseEvent('dblclick'));
 	end();
 	expect(chosen()).toBeUndefined();
 });
@@ -680,18 +707,15 @@ test('after its end it listens to nothing and has no timer', () => {
 	moveMouse(ROSKILDE);
 	vi.advanceTimersToNextFrame();
 	moveMouse([51, 90]);
-	point('pointerdown', ROSKILDE);
-	point('click', ROSKILDE);
-	// Two for the rest, one for leaving, one for the click.
-	expect(vi.getTimerCount()).toBe(4);
+	// Two for the rest, one for leaving.
+	expect(vi.getTimerCount()).toBe(3);
 
 	chooser.stop();
 
 	expect(vi.getTimerCount()).toBe(0);
 	expect(listeners.size).toBe(0);
 	moveMouse([50, 88]);
-	point('pointerdown', ROSKILDE);
-	point('click', ROSKILDE);
+	click(ROSKILDE);
 	press('Escape');
 	expect(vi.getTimerCount()).toBe(0);
 	expect(chosen()).toEqual(['Kastrup']);

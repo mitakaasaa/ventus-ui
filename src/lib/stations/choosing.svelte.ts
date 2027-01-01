@@ -1,4 +1,5 @@
 import type { Map as GlobeMap } from 'maplibre-gl';
+import type { Flywheel } from '../globe/flywheel';
 import type { Station } from '../network/types';
 import { onScreen, StationFinder, type ScreenPoint, type StationPlace } from './pointing';
 
@@ -14,10 +15,11 @@ const LEAVE = 150;
  */
 const NARROW = '(width < 40rem)';
 
-interface Click {
+interface Press {
 	readonly by: keyof typeof REACH;
-	readonly at: ScreenPoint;
+	/** Whether the globe moved until then. */
 	readonly hasStopped: boolean;
+	isOver: boolean;
 }
 
 interface Leaving {
@@ -32,6 +34,7 @@ interface Leaving {
  */
 export class StationChooser {
 	readonly #map: GlobeMap;
+	readonly #flywheel: Pick<Flywheel, 'turned'>;
 	readonly #finder: StationFinder;
 	readonly #listening = new AbortController();
 	readonly #subscriptions: { unsubscribe(): void }[];
@@ -58,18 +61,14 @@ export class StationChooser {
 	/** What was under the mouse when the panel was emptied. It stays closed until the mouse has left it. */
 	#closed: StationPlace | undefined;
 
-	/** What has pressed the globe and not turned it so far. */
-	#pressing: keyof typeof REACH | undefined;
-	/** Whether the globe moved when it was pressed, so that the press has stopped it. */
-	#hasStopped = false;
-	/** A click whose effect is still to come. */
-	#click: Click | undefined;
-	#clickFrame = 0;
+	/** The last press on the globe, unless it has turned the globe or was no single one. */
+	#press: Press | undefined;
 	/** The fixed station that the last click has removed. */
 	#removed: StationPlace | undefined;
 
-	constructor(map: GlobeMap, stations: readonly Station[]) {
+	constructor(map: GlobeMap, flywheel: Pick<Flywheel, 'turned'>, stations: readonly Station[]) {
 		this.#map = map;
+		this.#flywheel = flywheel;
 		this.#finder = new StationFinder(map, stations);
 		this.#moving = map.isMoving();
 
@@ -78,6 +77,7 @@ export class StationChooser {
 		globe.addEventListener('pointermove', (event) => this.#mouseMoved(event), { signal });
 		globe.addEventListener('pointerleave', (event) => this.#mouseLeft(event), { signal });
 		globe.addEventListener('pointerdown', (event) => this.#pressed(event), { signal });
+		globe.addEventListener('pointerup', () => this.#released(), { signal });
 		globe.addEventListener('click', (event) => this.#clicked(event), { signal });
 		window.addEventListener('keydown', (event) => this.#keyPressed(event), { signal });
 		this.#subscriptions = [
@@ -91,11 +91,10 @@ export class StationChooser {
 				this.#finder.moved();
 				this.#lookInNextFrame();
 			}),
-			// The flywheel turns the globe. It alone decides from when on a press is a turn.
+			// Every turn by the flywheel: by a hand, by a key and after a push.
 			map.on('drag', () => {
-				this.#pressing = undefined;
-				this.#click = undefined;
-				this.#removed = undefined;
+				// While a hand holds the globe, nothing else turns it.
+				if (!this.#press?.isOver) this.#press = undefined;
 				this.#emptyUnlessFixed();
 			}),
 			map.on('zoomstart', ({ originalEvent }) => this.#zoomStarted(originalEvent)),
@@ -125,7 +124,6 @@ export class StationChooser {
 		for (const subscription of this.#subscriptions) subscription.unsubscribe();
 		this.#stopResting();
 		this.#stopLeaving();
-		cancelAnimationFrame(this.#clickFrame);
 	}
 
 	#show(place: StationPlace | undefined, isFixed = false): void {
@@ -243,40 +241,41 @@ export class StationChooser {
 	}
 
 	#pressed({ pointerType, isPrimary }: PointerEvent): void {
-		this.#hasStopped = this.#moving;
 		// A second finger begins a gesture of its own.
 		if (!isPrimary) this.#removed = undefined;
-		if (pointerType === 'mouse') this.#pressing = 'mouse';
+		const by = pointerType === 'mouse' ? 'mouse' : 'finger';
 		// A finger on a moving globe only stops it.
-		else this.#pressing = isPrimary && !this.#moving ? 'finger' : undefined;
+		const counts = by === 'mouse' || (isPrimary && !this.#moving);
+		this.#press = counts ? { by, hasStopped: this.#moving, isOver: false } : undefined;
+	}
+
+	/** Comes before the flywheel hears of it. It alone decides from when on a press is a turn. */
+	#released(): void {
+		if (this.#flywheel.turned) this.#press = undefined;
+		else if (this.#press) this.#press.isOver = true;
 	}
 
 	#clicked(event: MouseEvent): void {
-		this.#decideClick();
-		if (!this.#pressing) return;
-		this.#click = { by: this.#pressing, at: this.#onMap(event), hasStopped: this.#hasStopped };
-		this.#pressing = undefined;
-		// A turn that is quicker than a frame is reported with the next one, before this.
-		this.#clickFrame = requestAnimationFrame(() => this.#decideClick());
-	}
-
-	#decideClick(): void {
-		cancelAnimationFrame(this.#clickFrame);
-		const click = this.#click;
-		if (!click) return;
-		this.#click = undefined;
-		const place = this.#finder.nearest(click.at, REACH[click.by]);
-		this.#removed = !place && this.#isFixed ? this.#chosen : undefined;
-		if (place) this.#fix(place);
+		const press = this.#press;
+		this.#press = undefined;
+		if (!press) return;
+		const place = this.#finder.nearest(this.#onMap(event), REACH[press.by]);
+		if (place) {
+			this.#removed = undefined;
+			this.#fix(place);
+			return;
+		}
 		// Whoever stops the globe beside a station does not want to lose the one that is fixed.
-		else if (!click.hasStopped) this.#show(undefined);
+		if (press.hasStopped) return;
+		// The second click of a double click finds the panel empty already.
+		if (this.#isFixed || event.detail !== 2)
+			this.#removed = this.#isFixed ? this.#chosen : undefined;
+		this.#show(undefined);
 	}
 
 	/** A double click or tap on a free place is a zoom, and that keeps the fixed station. */
 	#zoomStarted(cause: Event | undefined): void {
 		if (cause?.type !== 'dblclick' && cause?.type !== 'touchend') return;
-		// The second click. The first one has already had its effect.
-		this.#click = undefined;
 		if (this.#removed) this.#fix(this.#removed);
 		this.#removed = undefined;
 	}

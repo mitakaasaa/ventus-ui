@@ -371,6 +371,8 @@ interface FlywheelOptions {
 export interface Flywheel {
 	/** Whether a mouse button or a finger holds the globe, from pressing to letting go, moved or not. */
 	readonly held: boolean;
+	/** Whether the hand that holds the globe has moved so far that this is a turn, and no press. */
+	readonly turned: boolean;
 	/**
 	 * Whether an arrow key that is held down turns the globe. Not yet during the first 150 ms, in which
 	 * it may be a single press: that is over within a second, as `restsIn` says.
@@ -433,6 +435,10 @@ class FlywheelHandler implements Handler, Flywheel {
 		return this.#hold !== undefined;
 	}
 
+	get turned(): boolean {
+		return this.#hold?.turned === true;
+	}
+
 	get driven(): boolean {
 		if (!this.#drive) return false;
 		const now = performance.now();
@@ -473,7 +479,7 @@ class FlywheelHandler implements Handler, Flywheel {
 	}
 
 	isActive(): boolean {
-		return this.#run !== undefined || this.#drive !== undefined || this.#hold?.turned === true;
+		return this.#run !== undefined || this.#drive !== undefined || this.turned;
 	}
 
 	/**

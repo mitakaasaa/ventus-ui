@@ -130,6 +130,10 @@ test(
 	slow,
 	async ({ startSite }) => {
 		const page = await open(await startSite());
+		// At the weak speed the hand needs 4 ms for a pixel, and events have only whole pixels. On the real
+		// clock a busy computer can send one after a pause and the last one right behind it, in the same
+		// place. Then the hand counts as resting, and the globe brakes.
+		await steadyClock(page);
 		await jump(page, START);
 		await page.click(`${DISPLAY} button`);
 		const strong = await push(page, 'mouse', STRONG);

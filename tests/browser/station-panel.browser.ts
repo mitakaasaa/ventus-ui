@@ -497,10 +497,14 @@ test('a flick between two frames of the globe is no click, and the glide after i
 					type.startsWith('mouse') ? new MouseEvent(type, init) : new PointerEvent(type, pointer)
 				);
 			};
+			send('pointerdown', 0, 1);
 			send('mousedown', 0, 1);
+			send('pointermove', 9, 1);
 			send('mousemove', 9, 1);
+			send('pointerup', 9, 0);
 			send('mouseup', 9, 0);
 			const wasDrawn = map.getCenter().lng !== before;
+			// Still on the station.
 			send('click', 9, 0);
 			await new Promise(requestAnimationFrame);
 			await new Promise(requestAnimationFrame);
@@ -528,9 +532,9 @@ test('a click on a gliding globe stops it and keeps the fixed station, unless it
 		await page.waitForFunction(() => window.__ventusMap?.isMoving());
 	};
 	/** Presses on a place where it is now, lets go, and says whether the globe moved before and after. */
-	const clickOnMoving = (place: Place, down: number) =>
+	const clickOnMoving = (place: Place, down: number, repeat?: KeyboardEventInit) =>
 		page.evaluate(
-			async (place, down) => {
+			async (place, down, repeat) => {
 				const map = window.__ventusMap;
 				if (!map) throw new Error('no map');
 				const before = map.isMoving();
@@ -538,19 +542,21 @@ test('a click on a gliding globe stops it and keeps the fixed station, unless it
 				const { x, y } = map.project(place);
 				const at = { bubbles: true, clientX: left + x, clientY: top + y + down };
 				const pointer = { ...at, isPrimary: true, pointerType: 'mouse' };
-				for (const event of [
-					new PointerEvent('pointerdown', { ...pointer, buttons: 1 }),
-					new MouseEvent('mousedown', { ...at, buttons: 1 }),
-					new MouseEvent('mouseup', at),
-					new PointerEvent('click', pointer)
-				]) {
-					map.getCanvas().dispatchEvent(event);
-				}
+				const canvas = map.getCanvas();
+				canvas.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+				canvas.dispatchEvent(new MouseEvent('mousedown', { ...at, buttons: 1 }));
+				// No hand lets go in the same frame. Until then the globe has come to rest.
+				for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+				canvas.dispatchEvent(new PointerEvent('pointerup', pointer));
+				canvas.dispatchEvent(new MouseEvent('mouseup', at));
+				canvas.dispatchEvent(new PointerEvent('click', pointer));
+				if (repeat) canvas.dispatchEvent(new KeyboardEvent('keydown', repeat));
 				for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
 				return [before, map.isMoving()];
 			},
 			[...place] as [number, number],
-			down
+			down,
+			repeat
 		);
 
 	await push();
@@ -565,6 +571,16 @@ test('a click on a gliding globe stops it and keeps the fixed station, unless it
 
 	// The globe is at rest now.
 	expect(await clickAt(page, beside, [0, 80])).toEqual([]);
+
+	// A held arrow key turns it again before the next frame.
+	expect(await clickAt(page, beside)).toEqual(['beside']);
+	await page.keyboard.down('ArrowRight');
+	await page.waitForFunction(() => window.__ventusMap?.isMoving());
+	const repeat = { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, repeat: true };
+	expect(await clickOnMoving(MIDDLE, 0, repeat)).toEqual([true, true]);
+	expect(await shown(page)).toEqual(['here']);
+	expect(await isFixed(page)).toBe(true);
+	await page.keyboard.up('ArrowRight');
 });
 
 test('Escape and the button empty the panel but not the scale', async ({ startSite }) => {

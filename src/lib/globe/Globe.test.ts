@@ -123,7 +123,8 @@ test('says that it is loading until layers can be added, then hands over the map
 	map.fire('style.load');
 	await tick();
 
-	expect(onready).toHaveBeenCalledExactlyOnceWith(map);
+	const flywheel: unknown = vi.mocked(startFlywheel).mock.results[0]?.value;
+	expect(onready).toHaveBeenCalledExactlyOnceWith(map, flywheel);
 	// The element stays: screen readers announce only what changes inside of one that they know.
 	expect(screen.getByRole('status').textContent?.trim()).toBe('');
 });

@@ -9,9 +9,11 @@ import { Language, languageContext, type Lang } from '../../lib/i18n';
 import type { Network } from '../../lib/network/types';
 import Page from './+page.svelte';
 
-const globe = vi.hoisted(() => ({ onready: (() => {}) as (map: unknown) => void }));
+const globe = vi.hoisted(() => ({
+	onready: (() => {}) as (map: unknown, flywheel: unknown) => void
+}));
 vi.mock('../../lib/globe/Globe.svelte', () => ({
-	default: (_anchor: unknown, props: { onready: (map: unknown) => void }) => {
+	default: (_anchor: unknown, props: { onready: typeof globe.onready }) => {
 		globe.onready = props.onready;
 	}
 }));
@@ -89,7 +91,7 @@ test.each(['en', 'ru'] as const)(
 			.mockRejectedValueOnce(new TypeError('no connection'))
 			.mockResolvedValueOnce(Response.json(network));
 		open(lang);
-		globe.onready(map);
+		globe.onready(map, { turned: false });
 		expect((await screen.findByRole('alert')).textContent).toBe(texts[lang].failed);
 		expect(map.addSource).not.toHaveBeenCalled();
 
@@ -123,7 +125,7 @@ test('stations that arrive before the globe are counted in the panel and wait fo
 	expect(screen.queryByRole('status')).toBeNull();
 	expect(screen.queryByText('Rest the mouse on a point, or tap it')).toBeNull();
 
-	globe.onready(map);
+	globe.onready(map, { turned: false });
 	await tick();
 
 	expect(map.addSource).toHaveBeenCalledOnce();

@@ -33,7 +33,7 @@
 
 	interface Props {
 		/** Called once, when sources and layers can be added. Does not wait for the tiles. */
-		onready?: (map: GlobeMap) => void;
+		onready?: (map: GlobeMap, flywheel: Flywheel) => void;
 		/** To be read: how high the credit of the map is, in pixels. It is at the bottom and stays visible. */
 		creditHeight?: number;
 	}
@@ -185,9 +185,10 @@
 			if (gone) return;
 			const colours = readColours();
 			const globe = (created = createMap(maplibre, colours));
-			flywheel = startFlywheel(globe, {
+			const turning = startFlywheel(globe, {
 				reducedMotion: () => prefersReducedMotion.current
 			});
+			flywheel = turning;
 			// Before the first frame, so that all of them are counted.
 			if (Display) debug = { Display, map: globe };
 			globe.on('move', () => noteZoomLimits(globe));
@@ -208,7 +209,7 @@
 					},
 					window.__ventusTest ? window.__ventusTileWaits : undefined
 				);
-				onready?.(globe);
+				onready?.(globe, turning);
 			});
 		}
 
