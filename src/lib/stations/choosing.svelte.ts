@@ -63,8 +63,10 @@ export class StationChooser {
 
 	/** The last press on the globe, unless it has turned the globe or was no single one. */
 	#press: Press | undefined;
-	/** The fixed station that the last click has removed. */
-	#removed: StationPlace | undefined;
+	/** How often the globe was pressed. */
+	#presses = 0;
+	/** The fixed station that a click on a free place has removed, and which press that was. */
+	#removed: { readonly place: StationPlace; readonly press: number } | undefined;
 
 	constructor(map: GlobeMap, flywheel: Pick<Flywheel, 'turned'>, stations: readonly Station[]) {
 		this.#map = map;
@@ -241,8 +243,7 @@ export class StationChooser {
 	}
 
 	#pressed({ pointerType, isPrimary }: PointerEvent): void {
-		// A second finger begins a gesture of its own.
-		if (!isPrimary) this.#removed = undefined;
+		this.#presses++;
 		const by = pointerType === 'mouse' ? 'mouse' : 'finger';
 		// A finger on a moving globe only stops it.
 		const counts = by === 'mouse' || (isPrimary && !this.#moving);
@@ -261,22 +262,25 @@ export class StationChooser {
 		if (!press) return;
 		const place = this.#finder.nearest(this.#onMap(event), REACH[press.by]);
 		if (place) {
-			this.#removed = undefined;
 			this.#fix(place);
 			return;
 		}
 		// Whoever stops the globe beside a station does not want to lose the one that is fixed.
 		if (press.hasStopped) return;
-		// The second click of a double click finds the panel empty already.
-		if (this.#isFixed || event.detail !== 2)
-			this.#removed = this.#isFixed ? this.#chosen : undefined;
+		if (this.#chosen && this.#isFixed) {
+			this.#removed = { place: this.#chosen, press: this.#presses };
+		}
 		this.#show(undefined);
 	}
 
-	/** A double click or tap on a free place is a zoom, and that keeps the fixed station. */
+	/**
+	 * A double click or tap on a free place is a zoom, and that keeps the fixed station. One of its two
+	 * presses has removed it then. What an earlier press has removed stays away.
+	 */
 	#zoomStarted(cause: Event | undefined): void {
 		if (cause?.type !== 'dblclick' && cause?.type !== 'touchend') return;
-		if (this.#removed) this.#fix(this.#removed);
+		const removed = this.#removed;
 		this.#removed = undefined;
+		if (removed && !this.#isFixed && this.#presses - removed.press <= 1) this.#fix(removed.place);
 	}
 }

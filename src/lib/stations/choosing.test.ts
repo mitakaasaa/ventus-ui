@@ -133,19 +133,17 @@ interface Press {
 	readonly during?: () => void;
 	/** What happens between letting go and the click. */
 	readonly beforeClick?: () => void;
-	/** Which click in a row it is. */
-	readonly count?: number;
 }
 
 function click(
 	at: readonly [number, number],
-	{ by = 'mouse', during, beforeClick, count = 1 }: Press = {}
+	{ by = 'mouse', during, beforeClick }: Press = {}
 ): void {
 	point('pointerdown', at, { pointerType: by });
 	during?.();
 	point('pointerup', at, { pointerType: by });
 	beforeClick?.();
-	point('click', at, { pointerType: by, detail: count });
+	point('click', at, { pointerType: by });
 }
 const tap = (at: readonly [number, number], more: Omit<Press, 'by'> = {}) =>
 	click(at, { ...more, by: 'touch' });
@@ -553,7 +551,7 @@ test.each(['glide', 'zoom'] as const)(
 test('a double click on a free place zooms and keeps the fixed station', () => {
 	const { chooser, chosen, zoom, end } = fixKastrup();
 	click(NOWHERE);
-	click(NOWHERE, { count: 2 });
+	click(NOWHERE);
 	expect(chosen()).toBeUndefined();
 	zoom(1, new MouseEvent('dblclick'));
 	end();
@@ -564,7 +562,7 @@ test('a double click on a free place zooms and keeps the fixed station', () => {
 	// Nothing is left of it for the next zoom.
 	click(NOWHERE);
 	click(NOWHERE);
-	click(NOWHERE, { count: 2 });
+	click(NOWHERE);
 	zoom(0, new MouseEvent('dblclick'));
 	end();
 	expect(chosen()).toBeUndefined();
@@ -585,6 +583,52 @@ test('so does a double tap, but not a later zoom with two fingers', () => {
 	point('pointerdown', ROSKILDE, { pointerType: 'touch', isPrimary: false });
 	zoom(0, new Event('touchend'));
 	expect(chosen()).toBeUndefined();
+});
+
+test.each(['mouse', 'touch'] as const)(
+	'a double click that stops the globe keeps the fixed station, but brings back none that was closed (%s)',
+	(by) => {
+		const { chosen, flywheel, start, turn, zoom, end } = open();
+		const doubleClick = () => {
+			click(NOWHERE, { by, during: end });
+			// The browser gives no click for the second tap.
+			if (by === 'mouse') click(NOWHERE, { by });
+			else point('pointerdown', NOWHERE, { pointerType: by });
+			zoom(0, new Event(by === 'mouse' ? 'dblclick' : 'touchend'));
+			end();
+		};
+		click(KASTRUP, { by });
+		turn();
+		doubleClick();
+		expect(chosen()).toEqual(['Kastrup']);
+
+		const push = () => {
+			click(NOWHERE, {
+				by,
+				during: () => (flywheel.turned = true),
+				beforeClick: () => (flywheel.turned = false)
+			});
+			turn();
+		};
+		// Moved by a key, by a hand, and at rest again after a hand.
+		for (const move of [start, push, () => (push(), end()), () => {}]) {
+			click(KASTRUP, { by });
+			click(NOWHERE, { by });
+			expect(chosen()).toBeUndefined();
+			move();
+			doubleClick();
+			expect(chosen()).toBeUndefined();
+		}
+	}
+);
+
+test('a double click whose second click hits a station fixes that one', () => {
+	const { chosen, zoom } = fixKastrup();
+	click(NOWHERE);
+	click(ROSKILDE);
+	zoom(0, new MouseEvent('dblclick'));
+
+	expect(chosen()).toEqual(['Roskilde']);
 });
 
 test.each<[string, (chooser: StationChooser) => void]>([

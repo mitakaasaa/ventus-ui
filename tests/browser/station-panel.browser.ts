@@ -583,6 +583,36 @@ test('a click on a gliding globe stops it and keeps the fixed station, unless it
 	await page.keyboard.up('ArrowRight');
 });
 
+test.for(['mouse', 'touch'] as const)(
+	'a double click that stops and zooms the globe does not bring back a closed station (%s)',
+	async (input, { startSite }) => {
+		const page = await openGlobe(await startSite({ network: await networkAt(here) }), { input });
+		await jump(page, MIDDLE, 4);
+		const [x, y] = await spotOf(page, MIDDLE);
+		const press = (down: number) =>
+			input === 'mouse' ? page.mouse.click(x, y + down) : page.touchscreen.tap(x, y + down);
+		await press(0);
+		expect(await shown(page)).toEqual(['here']);
+		await press(120);
+		expect(await shown(page)).toEqual([]);
+
+		await gesture(page, input === 'mouse' ? 'mouse' : 'finger', {
+			from: [700, 600],
+			speed: [500, 0],
+			moving: 200
+		});
+		await page.waitForFunction(() => window.__ventusMap?.isMoving());
+		const zoom = Number(await zoomOf(page));
+		if (input === 'mouse') await page.mouse.click(x, y + 200, { count: 2 });
+		else for (let i = 0; i < 2; i++) await press(200);
+		await expect.poll(() => zoomOf(page)).toBeGreaterThan(zoom + 0.9);
+
+		expect(await shown(page)).toEqual([]);
+		// A page that closes while its tiles still load can let their requests out.
+		await settle(page);
+	}
+);
+
 test('Escape and the button empty the panel but not the scale', async ({ startSite }) => {
 	const network = await networkAt(here);
 	const page = await openGlobe(await startSite({ network }));
