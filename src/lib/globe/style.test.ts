@@ -1,11 +1,15 @@
 import {
 	createExpression,
 	featureFilter,
+	v8,
 	validateStyleMin,
+	type StylePropertySpecification,
 	type StyleSpecification
 } from '@maplibre/maplibre-gl-style-spec';
 import { describe, expect, test, vi } from 'vitest';
 import type { Lang } from '../i18n';
+import countryLevels from './country-levels.json';
+import type { CountryName } from './moved-names';
 import {
 	globeStyle,
 	hideOutlines,
@@ -16,6 +20,7 @@ import {
 	showOutlines,
 	type GlobeColours
 } from './style';
+import { MAX_ZOOM } from './view';
 import outlines from '../../../static/globe/outlines.json';
 
 const colours: GlobeColours = {
@@ -47,8 +52,8 @@ function shownName(textField: unknown, properties: Properties): unknown {
 	return expression.value.evaluate({ zoom: 2 }, { type: 'Point', properties });
 }
 
-function isDrawn(id: string, zoom: number, properties: Properties): boolean {
-	const { filter } = featureFilter(layer(id).filter, 'filter');
+function isDrawn(id: string, zoom: number, properties: Properties, lang: Lang = 'en'): boolean {
+	const { filter } = featureFilter(layer(id, styleIn(lang)).filter, 'filter');
 	return filter({ zoom }, { type: 'Point', properties });
 }
 
@@ -121,6 +126,9 @@ describe('names', () => {
 		const map = {
 			setLayoutProperty(id: string, property: string, value: unknown) {
 				changed[`${id} ${property}`] = value;
+			},
+			setFilter(id: string, filter: unknown) {
+				changed[`${id} filter`] = filter;
 			}
 		};
 
@@ -130,7 +138,12 @@ describe('names', () => {
 			const { layout } = layer(id, styleIn('ru')) as { layout: { 'text-field': unknown } };
 			return [`${id} text-field`, layout['text-field']];
 		});
-		expect(changed).toEqual(Object.fromEntries(wanted));
+		const { layout } = layer('places', styleIn('ru')) as { layout: Record<string, unknown> };
+		expect(changed).toEqual({
+			...Object.fromEntries(wanted),
+			'places text-variable-anchor-offset': layout['text-variable-anchor-offset'],
+			'places filter': layer('places', styleIn('ru')).filter
+		});
 	});
 
 	test('may not lie on top of each other', () => {
@@ -178,16 +191,89 @@ describe('what is drawn', () => {
 		expect(isDrawn('continents', 1, { class: 'continent', 'name:en': name })).toBe(expected);
 	});
 
-	test('countries from afar, cities too from level 3, only cities from level 7', () => {
+	describe('countries', () => {
+		const LEVELS = Array.from({ length: MAX_ZOOM + 1 }, (_, level) => level);
+
+		/** The levels at which a country has its name. */
+		function namedAt(properties: Properties, lang: Lang): number[] {
+			return LEVELS.filter((level) =>
+				isDrawn('places', level, { class: 'country', rank: 1, ...properties }, lang)
+			);
+		}
+
+		test.each<[string, Properties, Lang, number]>([
+			['Australia', { iso_a2: 'AU' }, 'en', 1],
+			['Bolivia', { iso_a2: 'BO' }, 'en', 2],
+			['Bolivia, whose Russian name is longer', { iso_a2: 'BO' }, 'ru', 3],
+			['Norway, whose name is moved', { iso_a2: 'NO', moved: 1 }, 'en', 3],
+			['Norway, whose Russian name is longer', { iso_a2: 'NO', moved: 1 }, 'ru', 4],
+			['Switzerland', { iso_a2: 'CH' }, 'en', 5],
+			['Luxembourg, which has level 9', { iso_a2: 'LU' }, 'en', 9],
+			['Andorra, which has level 10', { iso_a2: 'AD' }, 'ru', 9],
+			['the Maldives, which have level 12', { iso_a2: 'MV', moved: 1 }, 'en', 9],
+			['Vatican City, whose name fits at no level', { iso_a2: 'VA' }, 'ru', 9],
+			['a country that is not in the file', { iso_a2: 'XX' }, 'en', 9],
+			['a country without a code', {}, 'en', 9]
+		])('%s (%o, %s) is named from level %i to the closest', (_name, properties, lang, from) => {
+			expect(namedAt(properties, lang)).toEqual(LEVELS.filter((level) => level >= from));
+		});
+
+		test('no country is named at a level at which its name does not fit, except from 9 on', () => {
+			for (const [code, name] of Object.entries<CountryName>(countryLevels)) {
+				const properties = { iso_a2: code, ...(name.moved && { moved: 1 }) };
+				for (const lang of ['en', 'ru'] as const) {
+					const fits = LEVELS.filter((level) => level >= 9 || level >= (name[lang] ?? Infinity));
+					expect(namedAt(properties, lang), `${code} ${lang}`).toEqual(fits);
+				}
+			}
+		});
+
+		test('only a name that is larger than its country may stand above or below its point', () => {
+			const levelsBeside = (properties: Properties, lang: Lang) => {
+				const { layout } = layer('places', styleIn(lang)) as { layout: Record<string, unknown> };
+				const parsed = createExpression(
+					layout['text-variable-anchor-offset'],
+					'text-variable-anchor-offset',
+					v8.layout_symbol['text-variable-anchor-offset'] as unknown as StylePropertySpecification
+				);
+				if (parsed.result === 'error') throw new Error(String(parsed.value));
+				return LEVELS.filter((level) => {
+					// Before level 9 such a name is not drawn at all.
+					if (!isDrawn('places', level, properties, lang)) return false;
+					const { values } = parsed.value.evaluate(
+						{ zoom: level },
+						{ type: 'Point', properties }
+					) as { values: unknown[] };
+					expect(values.slice(0, 2)).toEqual(['center', [0, 0]]);
+					return values.length > 2;
+				});
+			};
+			const country = { class: 'country', rank: 1 };
+
+			expect(levelsBeside({ ...country, iso_a2: 'CH' }, 'en')).toEqual([]);
+			expect(levelsBeside({ ...country, iso_a2: 'LU' }, 'ru')).toEqual([]);
+			expect(levelsBeside({ ...country, iso_a2: 'AD' }, 'en')).toEqual([9]);
+			expect(levelsBeside({ ...country, iso_a2: 'MV', moved: 1 }, 'en')).toEqual([9, 10, 11, 12]);
+			expect(levelsBeside({ ...country, iso_a2: 'AI', moved: 1 }, 'en')).toEqual([9, 10]);
+			expect(levelsBeside({ ...country, iso_a2: 'VA' }, 'ru')).toEqual([9, 10, 11, 12]);
+			expect(levelsBeside({ ...country, iso_a2: 'XX' }, 'en')).toEqual([9, 10, 11, 12]);
+			expect(levelsBeside({ class: 'city', rank: 1 }, 'en')).toEqual([]);
+		});
+
+		test('a moved name is not shown at its old place, at any level', () => {
+			expect(namedAt({ iso_a2: 'NO' }, 'en')).toEqual([]);
+			expect(namedAt({ iso_a2: 'MV' }, 'en')).toEqual([]);
+		});
+	});
+
+	test('cities and towns have their names from level 3 on, other places at no level', () => {
 		const drawnAt = (zoom: number) =>
-			['country', 'city', 'town', 'state', 'village'].filter((kind) =>
+			['city', 'town', 'state', 'village'].filter((kind) =>
 				isDrawn('places', zoom, { class: kind, rank: 1 })
 			);
 
-		expect(drawnAt(0)).toEqual(['country']);
-		expect(drawnAt(2)).toEqual(['country']);
-		expect(drawnAt(3)).toEqual(['country', 'city', 'town']);
-		expect(drawnAt(7)).toEqual(['city', 'town']);
+		for (const level of [0, 2]) expect(drawnAt(level)).toEqual([]);
+		for (const level of [3, 7, MAX_ZOOM]) expect(drawnAt(level)).toEqual(['city', 'town']);
 	});
 });
 

@@ -13,6 +13,7 @@ import countryLevels from './country-levels.json';
 import { MOVED_COUNTRIES, withMovedNames, type CountryName } from './moved-names';
 import { writeField } from './protobuf';
 import { globeStyle } from './style';
+import { MAX_ZOOM } from './view';
 
 const saved = savedTiles();
 
@@ -134,7 +135,8 @@ describe('a moved name', () => {
 
 	test('takes the place of the original: no saved tile draws a country twice', () => {
 		const codes = saved.flatMap((tile) => {
-			const drawn = countriesDrawn(withMovedNames(tile.bytes, tile), Math.min(tile.z, 6));
+			// At the closest level every country has its name.
+			const drawn = countriesDrawn(withMovedNames(tile.bytes, tile), MAX_ZOOM);
 			const inTile = drawn.filter((feature) => {
 				const [point] = feature.loadGeometry().flat();
 				return point && point.x >= 0 && point.x < 4096 && point.y >= 0 && point.y < 4096;
@@ -151,7 +153,7 @@ describe('a moved name', () => {
 		const whole = saved.find(({ z }) => z === 0);
 		if (!whole) throw new Error('no tile of the whole world');
 		const names = (bytes: Uint8Array) =>
-			countriesDrawn(bytes, 0).map(({ properties }) => properties['name:en']);
+			countriesDrawn(bytes, MAX_ZOOM).map(({ properties }) => properties['name:en']);
 
 		expect(featuresOf(whole.bytes).map(({ properties }) => properties['name:en'])).toContain(
 			'Indonesia'
