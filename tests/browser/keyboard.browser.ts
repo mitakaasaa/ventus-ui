@@ -71,7 +71,7 @@ async function during<Result>(page: Page, action: () => Promise<Result>) {
 
 const sum = (all: readonly Step[], what: 'east' | 'north') =>
 	all.reduce((sum, step) => sum + step[what], 0);
-/** When the globe came to rest. Names are drawn anew for some moments more. */
+/** When the globe came to rest. */
 const lastMove = (all: readonly Step[]) => all.findLast(({ speed }) => speed > 0.5)?.at ?? NaN;
 
 /** From each frame to the next the speed changes by at most this many pixels per second. */

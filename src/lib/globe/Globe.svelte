@@ -28,6 +28,7 @@
 	import { watchTiles } from './tiles';
 	import { FIRST_CENTER, firstZoom, isWholeGlobeVisible, lowestZoom, MAX_ZOOM, TILT } from './view';
 	import { hasWebGl2, isWebGlError } from './webgl';
+	import { drawOnlyWholeNames } from './whole-names';
 
 	type DebugDisplay = typeof import('./DebugDisplay.svelte').default;
 
@@ -118,7 +119,9 @@
 			boxZoom: false,
 			// Tiles that expire would be loaded and drawn again while nobody does anything.
 			refreshExpiredTiles: false,
-			fadeDuration: prefersReducedMotion.current ? 0 : 300
+			// Places all names anew in every frame and shows or hides them at once. Otherwise a name that goes
+			// behind the globe is seen through it for up to 0.6 seconds.
+			fadeDuration: 0
 		});
 		created.touchZoomRotate.disableRotation();
 		created.keyboard.disableRotation();
@@ -196,6 +199,8 @@
 			globe.on('error', ({ error }) => console.error(error));
 			globe.once('style.load', () => {
 				drawPlacesExactly(globe);
+				// What this changes exists from the first frame on, which comes before any tile with a name.
+				globe.once('render', () => drawOnlyWholeNames(globe));
 				followContinents(globe);
 				map = globe;
 				if (window.__ventusTest) window.__ventusMap = globe;
