@@ -505,6 +505,27 @@ test('a click while the wheel still zooms is a click', () => {
 	expect(chooser.isFixed).toBe(true);
 });
 
+test.each(['glide', 'zoom'] as const)(
+	'a click that stops a %s empties nothing on a free place, and fixes a station',
+	(movement) => {
+		const { chooser, chosen, turn, zoom, end } = fixKastrup();
+		const move = () => (movement === 'glide' ? turn() : zoom(0, new WheelEvent('wheel')));
+		move();
+		click(NOWHERE, { during: end });
+		expect(chosen()).toEqual(['Kastrup']);
+		expect(chooser.isFixed).toBe(true);
+
+		move();
+		click(ROSKILDE, { during: end });
+		expect(chosen()).toEqual(['Roskilde']);
+		expect(chooser.isFixed).toBe(true);
+
+		// Now the globe is at rest.
+		click(NOWHERE);
+		expect(chosen()).toBeUndefined();
+	}
+);
+
 test('a double click on a free place zooms and keeps the fixed station', () => {
 	const { chooser, chosen, zoom, end } = fixKastrup();
 	click(NOWHERE);

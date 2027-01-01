@@ -6,7 +6,9 @@ import type {
 	StyleSpecification
 } from 'maplibre-gl';
 import type { Lang } from '../i18n';
-import { MOVED_COUNTRIES } from './moved-names';
+import countryLevels from './country-levels.json';
+import { MAX_ZOOM } from './view';
+import { MOVED_COUNTRIES, type CountryName } from './moved-names';
 
 export interface GlobeColours {
 	readonly land: string;
@@ -60,6 +62,56 @@ const isCountryInPlace: ExpressionSpecification = [
 	['any', ['has', 'moved'], ['!', ['in', ['get', 'iso_a2'], ['literal', [...MOVED_COUNTRIES]]]]]
 ];
 
+/** From this level on every country has its name, also one that is smaller than the name. */
+const ALL_COUNTRIES_FROM = 9;
+
+/** The level from which the name of a country fits into it, from country-levels.json. */
+function fittingLevel(lang: Lang, ifUnknown: number): ExpressionSpecification {
+	const levels = Object.entries<CountryName>(countryLevels).map(([code, name]) => [
+		code,
+		name[lang]
+	]);
+	return [
+		'number',
+		['get', ['to-string', ['get', 'iso_a2']], ['literal', Object.fromEntries(levels)]],
+		ifUnknown
+	];
+}
+
+/**
+ * Which names the layer `places` has: that of a country as soon as it fits into the country, and those
+ * of cities. MapLibre compares the whole level of a map tile. From level 5 on it takes the tiles of the
+ * next level in the middle of the view some 0.08 levels early.
+ */
+function namedPlaces(lang: Lang): FilterSpecification {
+	const level = ['min', fittingLevel(lang, ALL_COUNTRIES_FROM), ALL_COUNTRIES_FROM] as const;
+	return [
+		'any',
+		['all', isCountryInPlace, ['>=', ['zoom'], [...level]]],
+		['all', isCity, ['>=', ['zoom'], 3]]
+	];
+}
+
+/**
+ * Where the name of a country may stand that is named before it fits: at its point, else above or below
+ * it, because the capital is often so near that there is no room for both. It keeps this choice where it
+ * fits, or it would move on the way there. All other names stay at their point; MapLibre would hide
+ * them if they had no place here.
+ *
+ * The gap, in units of the size of the text, is just enough for a city at the same point. A city that
+ * lies a little to one side takes the room there, so the name stands on the other side. Zooming in
+ * moves the city away from it, and the name has no reason to change the side.
+ */
+function namesBeside(lang: Lang): ExpressionSpecification {
+	const gap = 1.1;
+	return [
+		'case',
+		['all', isCountry, ['>', fittingLevel(lang, MAX_ZOOM + 1), ALL_COUNTRIES_FROM]],
+		['literal', ['center', [0, 0], 'bottom', [0, -gap], 'top', [0, gap]]],
+		['literal', ['center', [0, 0]]]
+	];
+}
+
 // Borders at sea are left out.
 const isBorder: FilterSpecification = [
 	'all',
@@ -73,9 +125,17 @@ function nameIn(lang: Lang): ExpressionSpecification {
 		: ['coalesce', ['get', 'name:en'], ['get', 'name']];
 }
 
-/** Changes the language of the names. The map keeps its style, also what others have added to it. */
-export function setLabelLanguage(map: Pick<GlobeMap, 'setLayoutProperty'>, lang: Lang): void {
+/**
+ * Changes the language of the names, and with it which of them fit: a name may be longer in one language.
+ * The map keeps its style, also what others have added to it.
+ */
+export function setLabelLanguage(
+	map: Pick<GlobeMap, 'setLayoutProperty' | 'setFilter'>,
+	lang: Lang
+): void {
 	for (const layer of LABEL_LAYERS) map.setLayoutProperty(layer, 'text-field', nameIn(lang));
+	map.setLayoutProperty('places', 'text-variable-anchor-offset', namesBeside(lang));
+	map.setFilter('places', namedPlaces(lang));
 }
 
 /** The names of continents help from afar. Closer, they would compete with those of countries. */
@@ -222,15 +282,7 @@ export function globeStyle({
 			{
 				...names,
 				id: 'places',
-				filter: [
-					'step',
-					['zoom'],
-					isCountryInPlace,
-					3,
-					['any', isCountryInPlace, isCity],
-					7,
-					isCity
-				],
+				filter: namedPlaces(lang),
 				layout: {
 					'text-field': nameIn(lang),
 					'text-font': ['Onest'],
@@ -245,6 +297,7 @@ export function globeStyle({
 					],
 					'text-max-width': 7,
 					'text-padding': 5,
+					'text-variable-anchor-offset': namesBeside(lang),
 					// If there is no room for all: countries first, but Rome before Vatican City.
 					'symbol-sort-key': ['+', ['get', 'rank'], ['case', isCountry, 0, 1.5]]
 				},

@@ -20,6 +20,7 @@ class FakeMap {
 	readonly touchZoomRotate = { disableRotation: vi.fn() };
 	readonly keyboard = { disableRotation: vi.fn() };
 	readonly setLayoutProperty = vi.fn();
+	readonly setFilter = vi.fn();
 	readonly setStyle = vi.fn();
 	readonly remove = vi.fn();
 	readonly setPixelRatio = vi.fn();
@@ -149,7 +150,8 @@ test('a change of the language reaches the names, the map and the buttons of the
 	]);
 	expect(map.setLayoutProperty.mock.calls.map(([layer, property]) => [layer, property])).toEqual([
 		['places', 'text-field'],
-		['continents', 'text-field']
+		['continents', 'text-field'],
+		['places', 'text-variable-anchor-offset']
 	]);
 	expect(JSON.stringify(map.setLayoutProperty.mock.calls)).not.toContain('name:ru');
 	expect(FakeMap.created).toHaveLength(1);

@@ -14,6 +14,12 @@ const LEAVE = 150;
  */
 const NARROW = '(width < 40rem)';
 
+interface Click {
+	readonly by: keyof typeof REACH;
+	readonly at: ScreenPoint;
+	readonly hasStopped: boolean;
+}
+
 interface Leaving {
 	readonly timer: ReturnType<typeof setTimeout>;
 	isOver: boolean;
@@ -54,8 +60,10 @@ export class StationChooser {
 
 	/** What has pressed the globe and not turned it so far. */
 	#pressing: keyof typeof REACH | undefined;
+	/** Whether the globe moved when it was pressed, so that the press has stopped it. */
+	#hasStopped = false;
 	/** A click whose effect is still to come. */
-	#click: { readonly by: keyof typeof REACH; readonly at: ScreenPoint } | undefined;
+	#click: Click | undefined;
 	#clickFrame = 0;
 	/** The fixed station that the last click has removed. */
 	#removed: StationPlace | undefined;
@@ -235,6 +243,7 @@ export class StationChooser {
 	}
 
 	#pressed({ pointerType, isPrimary }: PointerEvent): void {
+		this.#hasStopped = this.#moving;
 		// A second finger begins a gesture of its own.
 		if (!isPrimary) this.#removed = undefined;
 		if (pointerType === 'mouse') this.#pressing = 'mouse';
@@ -245,7 +254,7 @@ export class StationChooser {
 	#clicked(event: MouseEvent): void {
 		this.#decideClick();
 		if (!this.#pressing) return;
-		this.#click = { by: this.#pressing, at: this.#onMap(event) };
+		this.#click = { by: this.#pressing, at: this.#onMap(event), hasStopped: this.#hasStopped };
 		this.#pressing = undefined;
 		// A turn that is quicker than a frame is reported with the next one, before this.
 		this.#clickFrame = requestAnimationFrame(() => this.#decideClick());
@@ -259,7 +268,8 @@ export class StationChooser {
 		const place = this.#finder.nearest(click.at, REACH[click.by]);
 		this.#removed = !place && this.#isFixed ? this.#chosen : undefined;
 		if (place) this.#fix(place);
-		else this.#show(undefined);
+		// Whoever stops the globe beside a station does not want to lose the one that is fixed.
+		else if (!click.hasStopped) this.#show(undefined);
 	}
 
 	/** A double click or tap on a free place is a zoom, and that keeps the fixed station. */

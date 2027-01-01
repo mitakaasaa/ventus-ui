@@ -155,10 +155,15 @@ test('the keyboard turns and zooms the globe, but never tilts or rotates it', as
 	expect((await press('+')).zoom).toBeCloseTo(1);
 	expect((await press('-')).zoom).toBeCloseTo(-1);
 
+	// With Shift the arrows do nothing at all.
+	const place = () => page.evaluate(() => window.__ventusMap?.getCenter().toArray());
+	const turned = await place();
 	await page.keyboard.down('Shift');
-	await press('ArrowUp');
-	await press('ArrowRight');
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('ArrowRight');
 	await page.keyboard.up('Shift');
+	await settle(page);
+	expect(await place()).toEqual(turned);
 	expect(await direction(page)).toEqual(before);
 	expect(before.bearing).toBe(0);
 });
@@ -257,7 +262,9 @@ test('from afar there are borders, countries and continents, and cities after zo
 
 	const afar = await shownNames(page);
 	expect(afar.continent).toEqual(expect.arrayContaining(['Europe', 'Africa']));
-	expect(afar.country).toEqual(expect.arrayContaining(['Spain', 'France']));
+	expect(afar.country).toEqual(expect.arrayContaining(['Greenland', 'Russia']));
+	// Its name is larger than the country at this level.
+	expect(afar.country).not.toContain('France');
 	expect(afar.city).toBeUndefined();
 	const borders = await page.evaluate(
 		() => window.__ventusMap?.queryRenderedFeatures({ layers: ['borders', 'border-glow'] }).length
@@ -279,7 +286,7 @@ test('the switch changes names and accessible names, and keeps the map with its 
 		page.$$eval('.globe :is(canvas, button)', (all) => all.map((element) => element.ariaLabel));
 	const russian = await shownNames(page);
 	expect(russian.continent).toContain('Европа');
-	expect(russian.country).toEqual(expect.arrayContaining(['Испания', 'Франция']));
+	expect(russian.country).toEqual(expect.arrayContaining(['Гренландия', 'Россия']));
 	expect(await accessibleNames()).toEqual([
 		expect.stringMatching(/^Глобус\. /),
 		'Приблизить',
@@ -301,8 +308,8 @@ test('the switch changes names and accessible names, and keeps the map with its 
 
 	const english = await shownNames(page);
 	expect(english.continent).toContain('Europe');
-	expect(english.country).toEqual(expect.arrayContaining(['Spain', 'France']));
-	expect(english.country).not.toContain('Франция');
+	expect(english.country).toEqual(expect.arrayContaining(['Greenland', 'Russia']));
+	expect(english.country).not.toContain('Россия');
 	expect(await accessibleNames()).toEqual([
 		expect.stringMatching(/^Globe\. /),
 		'Zoom in',
@@ -472,13 +479,14 @@ test('with reduced motion the globe jumps instead of gliding', async ({ startSit
 		const wheel = await movesDuring(page, () => turnWheel(page, -120));
 		const button = await movesDuring(page, () => page.click('button[aria-label="Zoom in"]'));
 		expect(key.east).toBeGreaterThan(5);
+		expect(key.zoom).toBeCloseTo(0, 5);
 		expect(wheel.zoom).toBeGreaterThan(0.1);
 		expect(button.zoom).toBeCloseTo(1);
-		return [key.steps, wheel.steps, button.steps];
+		return { steps: [key.steps, wheel.steps, button.steps], byKey: key.east };
 	};
 
 	const usual = await measure(await openGlobe(site));
-	for (const steps of usual) expect(steps).toBeGreaterThan(1);
+	for (const steps of usual.steps) expect(steps).toBeGreaterThan(1);
 
 	const page = await site.open('/', { answers: tiles });
 	// Firefox cannot be told by the test to prefer reduced motion for one page.
@@ -489,5 +497,8 @@ test('with reduced motion the globe jumps instead of gliding', async ({ startSit
 	});
 	await page.goto(`${site.url}/globe`);
 	await settle(page);
-	expect(await measure(page)).toEqual([1, 1, 1]);
+	const reduced = await measure(page);
+	expect(reduced.steps).toEqual([1, 1, 1]);
+	// A key turns the globe as far, to half a degree.
+	expect(Math.abs(reduced.byKey - usual.byKey)).toBeLessThan(0.5);
 });

@@ -20,7 +20,7 @@ import {
 	type Place,
 	type Spot
 } from './globe.ts';
-import { pass, steadyClock } from './hand.ts';
+import { gesture, pass, steadyClock } from './hand.ts';
 import { FIRST_START, startFirefox, test } from './site.ts';
 import { TILES_URL } from './tiles.ts';
 
@@ -513,6 +513,58 @@ test('a flick between two frames of the globe is no click, and the glide after i
 	expect(moved).toEqual({ wasDrawn: false, turned: true });
 	expect(await shown(page)).toEqual(['here']);
 	expect(await isFixed(page)).toBe(true);
+});
+
+test('a click on a gliding globe stops it and keeps the fixed station, unless it hits another one', async ({
+	startSite
+}) => {
+	const beside: Place = [MIDDLE[0] + 6, MIDDLE[1]];
+	const network = await networkAt({ ...here, beside: { at: beside } });
+	const page = await openGlobe(await startSite({ network }));
+	await jump(page, MIDDLE, 4);
+	expect(await clickAt(page, MIDDLE)).toEqual(['here']);
+	const push = async () => {
+		await gesture(page, 'mouse', { from: [700, 600], speed: [500, 0], moving: 200 });
+		await page.waitForFunction(() => window.__ventusMap?.isMoving());
+	};
+	/** Presses on a place where it is now, lets go, and says whether the globe moved before and after. */
+	const clickOnMoving = (place: Place, down: number) =>
+		page.evaluate(
+			async (place, down) => {
+				const map = window.__ventusMap;
+				if (!map) throw new Error('no map');
+				const before = map.isMoving();
+				const { left, top } = map.getContainer().getBoundingClientRect();
+				const { x, y } = map.project(place);
+				const at = { bubbles: true, clientX: left + x, clientY: top + y + down };
+				const pointer = { ...at, isPrimary: true, pointerType: 'mouse' };
+				for (const event of [
+					new PointerEvent('pointerdown', { ...pointer, buttons: 1 }),
+					new MouseEvent('mousedown', { ...at, buttons: 1 }),
+					new MouseEvent('mouseup', at),
+					new PointerEvent('click', pointer)
+				]) {
+					map.getCanvas().dispatchEvent(event);
+				}
+				for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+				return [before, map.isMoving()];
+			},
+			[...place] as [number, number],
+			down
+		);
+
+	await push();
+	expect(await clickOnMoving(MIDDLE, 80)).toEqual([true, false]);
+	expect(await shown(page)).toEqual(['here']);
+	expect(await isFixed(page)).toBe(true);
+
+	await push();
+	expect(await clickOnMoving(beside, 0)).toEqual([true, false]);
+	expect(await shown(page)).toEqual(['beside']);
+	expect(await isFixed(page)).toBe(true);
+
+	// The globe is at rest now.
+	expect(await clickAt(page, beside, [0, 80])).toEqual([]);
 });
 
 test('Escape and the button empty the panel but not the scale', async ({ startSite }) => {
