@@ -155,10 +155,15 @@ test('the keyboard turns and zooms the globe, but never tilts or rotates it', as
 	expect((await press('+')).zoom).toBeCloseTo(1);
 	expect((await press('-')).zoom).toBeCloseTo(-1);
 
+	// With Shift the arrows do nothing at all.
+	const place = () => page.evaluate(() => window.__ventusMap?.getCenter().toArray());
+	const turned = await place();
 	await page.keyboard.down('Shift');
-	await press('ArrowUp');
-	await press('ArrowRight');
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('ArrowRight');
 	await page.keyboard.up('Shift');
+	await settle(page);
+	expect(await place()).toEqual(turned);
 	expect(await direction(page)).toEqual(before);
 	expect(before.bearing).toBe(0);
 });
@@ -474,13 +479,14 @@ test('with reduced motion the globe jumps instead of gliding', async ({ startSit
 		const wheel = await movesDuring(page, () => turnWheel(page, -120));
 		const button = await movesDuring(page, () => page.click('button[aria-label="Zoom in"]'));
 		expect(key.east).toBeGreaterThan(5);
+		expect(key.zoom).toBeCloseTo(0, 5);
 		expect(wheel.zoom).toBeGreaterThan(0.1);
 		expect(button.zoom).toBeCloseTo(1);
-		return [key.steps, wheel.steps, button.steps];
+		return { steps: [key.steps, wheel.steps, button.steps], byKey: key.east };
 	};
 
 	const usual = await measure(await openGlobe(site));
-	for (const steps of usual) expect(steps).toBeGreaterThan(1);
+	for (const steps of usual.steps) expect(steps).toBeGreaterThan(1);
 
 	const page = await site.open('/', { answers: tiles });
 	// Firefox cannot be told by the test to prefer reduced motion for one page.
@@ -491,5 +497,8 @@ test('with reduced motion the globe jumps instead of gliding', async ({ startSit
 	});
 	await page.goto(`${site.url}/globe`);
 	await settle(page);
-	expect(await measure(page)).toEqual([1, 1, 1]);
+	const reduced = await measure(page);
+	expect(reduced.steps).toEqual([1, 1, 1]);
+	// A key turns the globe as far, to half a degree.
+	expect(Math.abs(reduced.byKey - usual.byKey)).toBeLessThan(0.5);
 });
