@@ -12,7 +12,8 @@ export const stationTexts = defineMessages({
 		count: (count: number) =>
 			`${formatNumber('en', count, 0)} ${plural('en', count, { one: 'station', other: 'stations' })}`,
 		read: 'Data read:',
-		choose: 'Rest the mouse on a point, or tap it',
+		choose: 'Point at a station, click to keep it',
+		chooseNarrow: 'Click or tap a point to see its station',
 		close: 'Close the station'
 	},
 	ru: {
@@ -31,7 +32,8 @@ export const stationTexts = defineMessages({
 				other: 'станции'
 			})}`,
 		read: 'Получено:',
-		choose: 'Задержите мышь на точке или коснитесь её',
+		choose: 'Наведите на точку, нажмите – закрепится',
+		chooseNarrow: 'Нажмите на точку, чтобы увидеть станцию',
 		close: 'Закрыть станцию'
 	}
 });

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Map as GlobeMap } from 'maplibre-gl';
 	import { onMount } from 'svelte';
+	import type { Flywheel } from '../../lib/globe/flywheel';
 	import Globe from '../../lib/globe/Globe.svelte';
 	import { getLanguage } from '../../lib/i18n';
 	import { sectionNames } from '../../lib/navigation/messages';
@@ -14,7 +15,8 @@
 
 	const loader = new NetworkLoader();
 	const network = $derived(loader.state.kind === 'ready' ? loader.state.network : undefined);
-	let map = $state.raw<GlobeMap>();
+	let globe = $state.raw<{ map: GlobeMap; flywheel: Flywheel }>();
+	const map = $derived(globe?.map);
 	let chooser = $state.raw<StationChooser>();
 	let creditHeight = $state(0);
 
@@ -25,9 +27,9 @@
 
 	// Both come once, whichever is first.
 	$effect(() => {
-		if (!map || !network) return;
-		addStations(map, network.stations);
-		const created = new StationChooser(map, network.stations);
+		if (!globe || !network) return;
+		addStations(globe.map, network.stations);
+		const created = new StationChooser(globe.map, globe.flywheel, network.stations);
 		chooser = created;
 		return () => created.stop();
 	});
@@ -36,14 +38,15 @@
 <!-- The layout stretches this over the rest of the window. What the globe says is beside the panel. -->
 <div class="relative sm:[--covered-left:calc(var(--spacing-panel-gap)+var(--spacing-panel-width))]">
 	<h1 class="sr-only">{sectionNames[language.current].globe}</h1>
-	<Globe onready={(created) => (map = created)} bind:creditHeight />
+	<Globe onready={(map, flywheel) => (globe = { map, flywheel })} bind:creditHeight />
 
 	{#if map && chooser?.chosen}
-		<StationMark {map} place={chooser.chosen} />
+		<StationMark {map} place={chooser.chosen} isFixed={chooser.isFixed} />
 	{/if}
 	<StationPanel
 		loading={loader.state}
 		stations={chooser?.chosen?.stations}
+		isFixed={chooser?.isFixed ?? false}
 		canChoose={map !== undefined}
 		{creditHeight}
 		onretry={() => loader.start()}

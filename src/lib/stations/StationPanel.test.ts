@@ -23,14 +23,22 @@ const loading = {
 } as const;
 
 const texts = {
-	en: { choose: 'Rest the mouse on a point, or tap it', close: 'Close the station' },
-	ru: { choose: 'Задержите мышь на точке или коснитесь её', close: 'Закрыть станцию' }
+	en: {
+		choose: 'Point at a station, click to keep it',
+		chooseNarrow: 'Click or tap a point to see its station',
+		close: 'Close the station'
+	},
+	ru: {
+		choose: 'Наведите на точку, нажмите – закрепится',
+		chooseNarrow: 'Нажмите на точку, чтобы увидеть станцию',
+		close: 'Закрыть станцию'
+	}
 } as const;
 
-function open(lang: Lang, stations?: Station[]) {
+function open(lang: Lang, stations?: Station[], isFixed = false) {
 	const language = new Language(lang);
 	const props = {
-		...{ loading, stations, canChoose: true, creditHeight: 28 },
+		...{ loading, stations, isFixed, canChoose: true, creditHeight: 28 },
 		...{ onretry: vi.fn(), onclose: vi.fn() }
 	};
 	const view = render(StationPanel, {
@@ -50,6 +58,7 @@ test.each(['en', 'ru'] as const)(
 		const { panel, rerender } = open(lang);
 		expect(screen.getByRole('img')).toBeTruthy();
 		expect(screen.getByText(texts[lang].choose)).toBeTruthy();
+		expect(screen.getByText(texts[lang].chooseNarrow)).toBeTruthy();
 		expect(screen.queryByRole('button')).toBeNull();
 
 		await rerender({ stations: [kastrup, roskilde] });
@@ -58,6 +67,7 @@ test.each(['en', 'ru'] as const)(
 		expect(panel.contains(screen.getByRole('img'))).toBe(true);
 		expect(panel.contains(screen.getByText('Credit to DMI'))).toBe(true);
 		expect(screen.queryByText(texts[lang].choose)).toBeNull();
+		expect(screen.queryByText(texts[lang].chooseNarrow)).toBeNull();
 
 		await rerender({ stations: undefined });
 
@@ -75,8 +85,19 @@ test('without a globe it shows the scale, but does not say how to choose a stati
 	expect(screen.queryByText(texts.en.choose)).toBeNull();
 });
 
+test('only a fixed station has the button to close it', async () => {
+	const { rerender } = open('en', [kastrup]);
+	expect(names()).toEqual(['Kastrup']);
+	expect(screen.queryByRole('button')).toBeNull();
+
+	await rerender({ isFixed: true });
+
+	expect(names()).toEqual(['Kastrup']);
+	expect(screen.getByRole('button', { name: texts.en.close })).toBeTruthy();
+});
+
 test('the button closes the station, and its name follows the language', async () => {
-	const { language, onclose } = open('en', [kastrup]);
+	const { language, onclose } = open('en', [kastrup], true);
 	expect(screen.getByRole('button', { name: texts.en.close })).toBeTruthy();
 
 	language.choose('ru');

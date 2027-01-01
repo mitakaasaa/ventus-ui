@@ -16,6 +16,8 @@
 		loading: NetworkState;
 		/** All stations at the chosen point. */
 		stations: Station[] | undefined;
+		/** Whether they stay when the mouse leaves them. Only then there is something to close. */
+		isFixed: boolean;
 		/** Whether the globe is there, on which a station can be chosen. */
 		canChoose: boolean;
 		/** How much stays free at the bottom of a narrow window, in pixels. */
@@ -24,7 +26,7 @@
 		onclose: () => void;
 	}
 
-	let { loading, stations, canChoose, creditHeight, onretry, onclose }: Props = $props();
+	let { loading, stations, isFixed, canChoose, creditHeight, onretry, onclose }: Props = $props();
 
 	const language = getLanguage();
 	const t = $derived(stationTexts[language.current]);
@@ -55,7 +57,10 @@
 			{const { stations: all, read_at } = $derived(loading.network)}
 			<Legend count={all.length} readAt={read_at} />
 			{#if !stations && canChoose}
-				<p class="mt-3">{t.choose}</p>
+				<p class="mt-3 text-text-muted">
+					<span class="max-sm:hidden">{t.choose}</span>
+					<span class="sm:hidden">{t.chooseNarrow}</span>
+				</p>
 			{/if}
 		{:else if loading.kind === 'failed'}
 			<p role="alert">{t.failed}</p>
@@ -70,23 +75,25 @@
 			class="station px-4 pb-3 max-sm:pointer-events-auto max-sm:max-h-1/2 max-sm:min-h-0 max-sm:overflow-y-auto max-sm:overscroll-contain max-sm:glass"
 		>
 			<div class="relative pt-3 sm:border-t sm:border-line">
-				<button
-					type="button"
-					aria-label={t.close}
-					onclick={onclose}
-					class="absolute top-3 right-0 grid size-8 place-content-center p-0"
-				>
-					<svg
-						viewBox="0 0 16 16"
-						aria-hidden="true"
-						class="size-4"
-						stroke="currentColor"
-						stroke-width="1.5"
-						stroke-linecap="round"
+				{#if isFixed}
+					<button
+						type="button"
+						aria-label={t.close}
+						onclick={onclose}
+						class="absolute top-3 right-0 grid size-8 place-content-center p-0"
 					>
-						<path d="m4 4 8 8M12 4l-8 8" />
-					</svg>
-				</button>
+						<svg
+							viewBox="0 0 16 16"
+							aria-hidden="true"
+							class="size-4"
+							stroke="currentColor"
+							stroke-width="1.5"
+							stroke-linecap="round"
+						>
+							<path d="m4 4 8 8M12 4l-8 8" />
+						</svg>
+					</button>
+				{/if}
 				<StationCard {stations} sources={loading.network.sources} />
 			</div>
 		</div>

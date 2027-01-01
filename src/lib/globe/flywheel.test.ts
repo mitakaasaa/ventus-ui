@@ -610,10 +610,26 @@ describe('on a map', () => {
 		expect(north() - before).toBeLessThanOrEqual(last);
 	});
 
+	test('says that a hand has turned it as soon as that moves, until it lets go, but not of a key', () => {
+		const { flywheel, frames, press, move, release, keyDown } = start();
+		press();
+		expect(flywheel.turned).toBe(false);
+		// Nothing is drawn of it yet.
+		move(509);
+		expect(flywheel.turned).toBe(true);
+		release();
+		expect(flywheel.turned).toBe(false);
+
+		keyDown('ArrowRight');
+		frames(500);
+		expect([flywheel.driven, flywheel.turned]).toEqual([true, false]);
+	});
+
 	test('a press that trembles is no turn', () => {
-		const { handler, frames, press, move, release, turned } = start();
+		const { flywheel, handler, frames, press, move, release, turned } = start();
 		press();
 		move(502);
+		expect(flywheel.turned).toBe(false);
 		expect(handler.isActive()).toBe(false);
 		release();
 		frames(100);
