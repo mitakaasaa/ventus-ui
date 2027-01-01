@@ -338,7 +338,7 @@ class FakeMap {
 	});
 	/** Whether MapLibre zooms by itself. */
 	zooming = false;
-	readonly jumpTo = vi.fn(({ center: [lng, lat] }: { center: [number, number] }) => {
+	readonly jumpTo = vi.fn(({ center: [lng, lat] }: { center: [number, number]; zoom: number }) => {
 		this.center = { lng, lat };
 	});
 	readonly listeners = new Map<string, (event: object) => void>();
@@ -890,6 +890,19 @@ describe('on a map', () => {
 				expect(reduced.frames(1_000)).toBe(0);
 				expect(moved(reduced).east).toBeCloseTo(moved(usual).east, 0);
 				expect(moved(reduced).north).toBeCloseTo(moved(usual).north, 0);
+			}
+		});
+
+		test('with reduced motion keeps the size of the globe when it jumps to another latitude', () => {
+			for (const key of ['ArrowUp', 'ArrowDown']) {
+				const { map, keyDown } = start({ reducedMotion: true });
+				// Far from the equator, where the zoom level of the same size changes most.
+				map.center = { lng: 0, lat: 60 };
+				const before = globeRadius(map.getZoom(), 60);
+				keyDown(key);
+				const zoom = map.jumpTo.mock.calls[0]?.[0].zoom ?? NaN;
+				expect(Math.abs(map.center.lat - 60), key).toBeGreaterThan(1);
+				expect(globeRadius(zoom, map.center.lat), key).toBeCloseTo(before, 6);
 			}
 		});
 
