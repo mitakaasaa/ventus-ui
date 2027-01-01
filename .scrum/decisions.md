@@ -64,3 +64,10 @@ Decided: the panel is always there and only its content changes. Pointing shows 
 Because: the user wants the panel as part of the interface, not as something that opens. A fixed station can be read to the end.
 Not taken: the last station stays after the mouse has left it - chosen by the user on 2026-12-30, replaced after the trial. Showing another station for a moment while one is fixed - the content would change more often. A solid #696969 - grey labels would have a contrast of 2.2 and orange signs 2.6, where 4.5 is needed.
 Reconsider: when several stations are compared (phase 2).
+
+## D10: A method of MapLibre is changed when the page runs, so that only whole names on the globe are drawn
+2027-01-01
+Decided: `src/lib/globe/whole-names.ts` adds one condition to `placeCollisionBox` of MapLibre (#45, PR #76): a name is drawn only if its whole box lies inside the edge of the globe. `fadeDuration` is 0, so all names are placed anew in every drawn frame. Proposed by the coder, accepted by the product owner on 2027-01-01.
+Because: a name was seen through the globe for up to 0.6 seconds and reached beyond its edge, and no public way hides whole names cheaply. Placing in every frame costs about 1 ms of processor time per drawn frame (reference computer, saved tiles). If an update of MapLibre renames the method, the console shows an error, names are drawn as before, and the browser tests fail.
+Not taken: cutting names at the edge - half names. Opacity by feature-state - calculates all boxes twice. A filter by distance-from-camera - does not know the width of a name. Keeping shown names while zooming - names would depend on the way to a view.
+Reconsider: when the user measures worse frames, when MapLibre can do this itself, or when the tests fail after an update.
