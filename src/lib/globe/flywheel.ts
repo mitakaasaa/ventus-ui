@@ -1,5 +1,5 @@
-// Turns the globe by mouse and finger, with the inertia of a heavy flywheel. The upper half is the
-// physics: plain functions of time. The lower half connects them to the map.
+// Turns the globe by mouse, finger and arrow keys, with the inertia of a heavy flywheel. The upper
+// half is the physics: plain functions of time. The lower half connects them to the map.
 //
 // MapLibre merges the gestures of one frame (turning, wheel, pinch) into one movement of the map. The
 // flywheel is one more of these gestures, in the place of MapLibre's own dragging.
@@ -29,6 +29,29 @@ export const FEEL = {
 	 * motion, and takes longer to catch up.
 	 */
 	delay: 120
+} as const;
+
+/**
+ * How the arrow keys turn the globe. Speeds are those of the middle of the map, in pixels per second.
+ * A short press turns it by about 90 pixels in 0.9 seconds. After a long one it rests in 1.2 seconds.
+ */
+export const KEYS = {
+	/** The speed while a key is held. */
+	speed: 500,
+	/** In this time the globe gets two thirds of the way to that speed, in milliseconds. */
+	delay: 250,
+	/** As in `FEEL`, but shorter and firmer: the globe must stop where one wants it. */
+	friction: 550,
+	slow: 60,
+	/** A shorter press counts as one of this length, in milliseconds. So all of them turn as far. */
+	press: 150,
+	/**
+	 * As `POLE_BRAKE`, but shorter: a small globe has little way to a pole, and one press should still
+	 * be seen there.
+	 */
+	pole: 200,
+	/** The globe does not turn faster than this around its axis, in degrees per second. */
+	spin: 180
 } as const;
 
 /** A hand that has rested for this long does not push, in milliseconds. */
@@ -80,11 +103,17 @@ type Friction = (speed: number, ms: number) => number;
  * nearly in proportion to itself, more if it is high, and to zero in the end. So it never makes a
  * step, and even the hardest push ends in a known time.
  */
-export const glideFriction: Friction = (speed, ms) => {
-	const { friction, fast, slow } = FEEL;
-	const left = ((speed + slow) / (speed + fast)) * Math.exp((-ms * (1 - slow / fast)) / friction);
-	return Math.max(0, (fast * left - slow) / (1 - left));
-};
+const frictionOf =
+	({ friction, fast, slow }: Record<'friction' | 'fast' | 'slow', number>): Friction =>
+	(speed, ms) => {
+		const left = ((speed + slow) / (speed + fast)) * Math.exp((-ms * (1 - slow / fast)) / friction);
+		return Math.max(0, (fast * left - slow) / (1 - left));
+	};
+
+/** After a push by hand. */
+export const glideFriction = frictionOf(FEEL);
+/** After an arrow key. */
+export const keyFriction = frictionOf({ ...FEEL, friction: KEYS.friction, slow: KEYS.slow });
 
 /** Stops the globe evenly within a time in milliseconds. */
 export const brake =
@@ -187,6 +216,53 @@ export function glide(
 	};
 }
 
+/** Where the globe is, and how fast it moves there. */
+export interface Motion {
+	/** The middle of the map. The longitude is not cut off at 180 degrees. */
+	readonly place: Place;
+	readonly push: Push;
+}
+
+/**
+ * How a globe goes on for some milliseconds while keys pull it to the speed `goal`. Its speed never
+ * makes a step. As in a glide it is slowed down before a pole.
+ */
+export function drive(
+	{ place, push }: Motion,
+	goal: Push,
+	{ radius, furthest }: Size,
+	ms: number
+): Motion {
+	let [lng, lat] = [radians(place.lng), radians(place.lat)];
+	let { east, north } = push;
+	/** How far it is to the last latitude in this direction, in pixels. */
+	const room = (pole: number) => Math.max(0, radians(furthest) - pole * lat) * radius;
+	const first = Math.sign(north);
+	// A globe that is already too fast for the usual time takes less, as in a glide.
+	const firstBrake =
+		north === 0 ? KEYS.pole : clamp((room(first) / Math.abs(north)) * 1000 + STEP, STEP, KEYS.pole);
+
+	for (let left = ms; left > 0; left -= STEP) {
+		const step = Math.min(left, STEP);
+		const behind = stillBehind(step, KEYS.delay);
+		// A push may have turned it faster than a key can.
+		const spin = Math.max(
+			radians(KEYS.spin) * radius,
+			Math.abs(east) / Math.max(Math.cos(lat), 1e-6)
+		);
+		const free = goal.north + (north - goal.north) * behind;
+		const pole = Math.sign(free);
+		const poleBrake = pole === first ? firstBrake : KEYS.pole;
+		north = pole * Math.min(Math.abs(free), (room(pole) / poleBrake) * 1000);
+		lat += (north * step) / 1000 / radius;
+		const parallel = Math.max(Math.cos(lat), 1e-6);
+		east = goal.east + (east - goal.east) * behind;
+		east = clamp(east, -spin * parallel, spin * parallel);
+		lng += (east / parallel / radius) * (step / 1000);
+	}
+	return { place: { lng: degrees(lng), lat: degrees(lat) }, push: { east, north } };
+}
+
 /** Where a hand has been in the last moments. Times in milliseconds. */
 export class Hand {
 	#last: { readonly place: Point; readonly at: number };
@@ -250,6 +326,28 @@ interface Run {
 	drawnAt: number;
 }
 
+const ARROWS: Readonly<Record<string, Push>> = {
+	ArrowLeft: { east: -1, north: 0 },
+	ArrowRight: { east: 1, north: 0 },
+	ArrowUp: { east: 0, north: 1 },
+	ArrowDown: { east: 0, north: -1 }
+};
+
+/** An arrow key that turns the globe. */
+interface Key {
+	readonly direction: Push;
+	/** Since when it does. `-Infinity` if a zoom has come in between: then it is no short press. */
+	from: number;
+	/** Until when it does. Not known while it is held. */
+	until?: number;
+}
+
+/** The globe that is turned by keys. */
+interface Drive {
+	push: Push;
+	drawnAt: number;
+}
+
 /**
  * The end of a glide while MapLibre moves the camera by itself, as for a button that zooms. Only one of
  * the two can move it, so this is added to what MapLibre draws.
@@ -274,11 +372,16 @@ export interface Flywheel {
 	/** Whether a mouse button or a finger holds the globe, from pressing to letting go, moved or not. */
 	readonly held: boolean;
 	/**
+	 * Whether an arrow key that is held down turns the globe. Not yet during the first 150 ms, in which
+	 * it may be a single press: that is over within a second, as `restsIn` says.
+	 */
+	readonly driven: boolean;
+	/**
 	 * For how many milliseconds the globe will still turn if nobody touches it. 0 at rest and while it
-	 * is held. MapLibre's own short movements are not counted: zooms, and the end of a pinch.
+	 * is held or driven. MapLibre's own short movements are not counted: zooms, and the end of a pinch.
 	 */
 	readonly restsIn: number;
-	/** Ends every movement and all listening. After it, nobody can turn the globe by hand. */
+	/** Ends every movement and all listening. After it, nobody can turn the globe by hand or key. */
 	stop(): void;
 }
 
@@ -292,6 +395,12 @@ class FlywheelHandler implements Handler, Flywheel {
 	#hold: Hold | undefined;
 	#run: Run | undefined;
 	#runOut: RunOut | undefined;
+	/** The arrow keys that turn the globe, by their place on the keyboard. */
+	readonly #keys = new Map<string, Key>();
+	#drive: Drive | undefined;
+	/** Whether the keys wait for the end of a zoom: only one of the two can move the camera. */
+	#keysWait = false;
+	readonly #listening = new AbortController();
 
 	constructor(map: GlobeMap, options: FlywheelOptions, requestFrame: () => void) {
 		this.#map = map;
@@ -302,20 +411,38 @@ class FlywheelHandler implements Handler, Flywheel {
 				if (originalEvent?.type === 'wheel') this.#brake();
 				else this.#makeWay();
 			}),
-			// The arrow keys move the camera without a zoom.
+			// At the highest and the lowest level `+` and `-` move the camera without a zoom.
 			map.on('movestart', ({ originalEvent }) => {
 				if (originalEvent?.type === 'keydown') this.#makeWay();
 			}),
 			map.on('move', () => this.#checkRunOut()),
-			map.on('moveend', () => this.#movementEnded())
+			map.on('moveend', () => this.#movementEnded()),
+			{ unsubscribe: () => window.removeEventListener('blur', this.#releaseKeys) }
 		];
+		const container = map.getCanvasContainer();
+		// Before MapLibre, which would move the globe by the arrow keys in its own way.
+		const listening = { capture: true, signal: this.#listening.signal };
+		container.addEventListener('keydown', (event) => this.#keyPressed(event), listening);
+		container.addEventListener('keyup', (event) => this.#keyReleased(event), listening);
+		// A key that is released elsewhere is not heard of here.
+		container.addEventListener('focusout', this.#releaseKeys, listening);
+		window.addEventListener('blur', this.#releaseKeys);
 	}
 
 	get held(): boolean {
 		return this.#hold !== undefined;
 	}
 
+	get driven(): boolean {
+		if (!this.#drive) return false;
+		const now = performance.now();
+		return [...this.#keys.values()].some(
+			({ from, until }) => until === undefined && now - from >= KEYS.press
+		);
+	}
+
 	get restsIn(): number {
+		if (this.#drive) return this.driven ? 0 : this.#restOfPress(this.#drive);
 		const run = this.#run ?? this.#runOut;
 		if (!run || this.#hold) return 0;
 		return Math.max(0, run.startedAt + run.glide.duration - performance.now());
@@ -325,6 +452,7 @@ class FlywheelHandler implements Handler, Flywheel {
 		this.disable();
 		for (const subscription of this.#subscriptions) subscription.unsubscribe();
 		this.#endRunOut();
+		this.#listening.abort();
 	}
 
 	// What MapLibre asks of a gesture. It draws a frame after a result that changes something or asks
@@ -337,7 +465,7 @@ class FlywheelHandler implements Handler, Flywheel {
 	disable(): void {
 		this.#enabled = false;
 		this.#hold = undefined;
-		this.#run = undefined;
+		this.#halt();
 	}
 
 	isEnabled(): boolean {
@@ -345,10 +473,13 @@ class FlywheelHandler implements Handler, Flywheel {
 	}
 
 	isActive(): boolean {
-		return this.#run !== undefined || this.#hold?.turned === true;
+		return this.#run !== undefined || this.#drive !== undefined || this.#hold?.turned === true;
 	}
 
-	/** When the window loses the focus, or another gesture takes over. A glide needs no hand: it goes on. */
+	/**
+	 * When the window loses the focus, or another gesture takes over. A glide needs no hand: it goes on.
+	 * Lost keys are noticed by listeners of their own.
+	 */
 	reset(): void {
 		this.#letGo(performance.now(), false);
 	}
@@ -396,6 +527,7 @@ class FlywheelHandler implements Handler, Flywheel {
 		// MapLibre draws a frame in between, without a time.
 		const now = event?.timeStamp ?? performance.now();
 		if (this.#hold?.turned) return this.#drawHold(this.#hold, now);
+		if (this.#drive) return this.#drawDrive(this.#drive, now);
 		if (this.#run) return this.#drawRun(this.#run, now);
 	}
 
@@ -405,10 +537,16 @@ class FlywheelHandler implements Handler, Flywheel {
 		return { radius, furthest: furthestLatitude(radius, clientWidth, clientHeight) };
 	}
 
-	/** Ends a glide. Any answer to a press, even an empty one, also ends a zoom that is running. */
+	/**
+	 * Ends a glide and the turning by keys. Any answer to a press, even an empty one, also ends a zoom
+	 * that is running. A key that is still held turns the globe again when the system repeats it.
+	 */
 	#halt(): HandlerResult {
-		const needsRenderFrame = this.#run !== undefined;
+		const needsRenderFrame = this.#run !== undefined || this.#drive !== undefined;
 		this.#run = undefined;
+		this.#drive = undefined;
+		this.#keys.clear();
+		this.#keysWait = false;
 		return { needsRenderFrame };
 	}
 
@@ -527,6 +665,165 @@ class FlywheelHandler implements Handler, Flywheel {
 		return { east: push.east * part, north: push.north * part };
 	}
 
+	#keyPressed(event: KeyboardEvent): void {
+		if (event.altKey || event.ctrlKey || event.metaKey) {
+			// These belong to the browser or the system, which may keep the release of the arrow for itself.
+			this.#releaseKeys(event);
+			return;
+		}
+		const direction = ARROWS[event.key];
+		if (!direction || !this.#enabled) return;
+		event.preventDefault();
+		event.stopPropagation();
+		// With Shift, MapLibre would rotate and tilt.
+		if (event.shiftKey || this.#hold) return;
+		if (this.#options.reducedMotion()) {
+			this.#jump(direction);
+			return;
+		}
+		const code = event.code || event.key;
+		const known = this.#keys.get(code);
+		// The system repeats a held key.
+		if (known && event.repeat) return;
+		// A key that is pressed again soon goes on.
+		if (known && this.#drive) {
+			delete known.until;
+			return;
+		}
+		// What moves already must not stand still since the last frame.
+		const from = this.#drive?.drawnAt ?? this.#run?.drawnAt ?? event.timeStamp;
+		this.#keys.set(code, { direction, from });
+		this.#startDrive(from);
+	}
+
+	#keyReleased({ code, key, timeStamp }: KeyboardEvent): void {
+		const name = code || key;
+		const released = this.#keys.get(name);
+		if (released) this.#release(name, released, timeStamp);
+	}
+
+	readonly #releaseKeys = ({ timeStamp }: Event): void => {
+		for (const [name, key] of this.#keys) this.#release(name, key, timeStamp);
+	};
+
+	#release(name: string, key: Key, at: number): void {
+		key.until ??= Math.max(at, key.from + KEYS.press);
+		if (this.#drive || this.#keysWait) return;
+		// It did not turn the globe, but another one may do so now: the one in the opposite direction.
+		this.#keys.delete(name);
+		this.#startDrive(this.#run?.drawnAt ?? at);
+	}
+
+	/** The speed to which the keys pull the globe. Nothing if there are none, or opposite ones. */
+	#goal(): Push | undefined {
+		const directions = [...this.#keys.values()].map(({ direction }) => direction);
+		// Two keys may point in the same direction: that of the arrows and that of the numbers.
+		const east = Math.sign(directions.reduce((sum, one) => sum + one.east, 0));
+		const north = Math.sign(directions.reduce((sum, one) => sum + one.north, 0));
+		const all = Math.hypot(east, north);
+		if (all === 0) return undefined;
+		return { east: (east / all) * KEYS.speed, north: (north / all) * KEYS.speed };
+	}
+
+	/** The same, after what is left of short presses has given way to a key that is held against it. */
+	#nextGoal(): Push | undefined {
+		const goal = this.#goal();
+		if (goal) return goal;
+		this.#dropReleased();
+		return this.#goal();
+	}
+
+	#dropReleased(): void {
+		for (const [name, { until }] of this.#keys) {
+			if (until !== undefined) this.#keys.delete(name);
+		}
+	}
+
+	/** Lets the keys turn the globe, from the speed that it has. */
+	#startDrive(at: number): void {
+		if (this.#drive || !this.#nextGoal()) return;
+		const map = this.#map;
+		this.#keysWait ||= map.isZooming() || (map.isMoving() && !this.isActive());
+		if (this.#keysWait) return;
+		this.#drive = { push: this.#push ?? { east: 0, north: 0 }, drawnAt: at };
+		this.#run = undefined;
+		this.#requestFrame();
+	}
+
+	/** After a zoom. A key that was pressed and released during it still has its effect. */
+	#endWaiting(): void {
+		this.#keysWait = false;
+		const now = Number(document.timeline.currentTime ?? performance.now());
+		for (const [name, key] of this.#keys) {
+			if (key.from === -Infinity && key.until !== undefined) this.#keys.delete(name);
+			if (key.from === -Infinity) continue;
+			if (key.until !== undefined) key.until += now - key.from;
+			key.from = now;
+		}
+		this.#startDrive(now);
+	}
+
+	#drawDrive(current: Drive, now: number): HandlerResult {
+		const size = this.#size;
+		const start = this.#map.getCenter();
+		let at = current.drawnAt;
+		let motion: Motion = { place: start, push: current.push };
+		let goal = this.#nextGoal();
+		while (goal && at < now) {
+			const ends = [...this.#keys.values()].map(({ until }) => until ?? Infinity);
+			const next = Math.max(at, Math.min(now, ...ends));
+			motion = drive(motion, goal, size, next - at);
+			at = next;
+			for (const [name, { until }] of this.#keys) {
+				if (until !== undefined && until <= at) this.#keys.delete(name);
+			}
+			goal = this.#nextGoal();
+		}
+		if (goal) {
+			current.push = motion.push;
+			current.drawnAt = at;
+			// At a pole nothing turns any more, so nothing is drawn while the key is held.
+			const room = radians(size.furthest - Math.abs(motion.place.lat)) * size.radius;
+			const isThere = goal.north * motion.place.lat > 0 && room < UNSEEN;
+			if (goal.east === 0 && isThere && speedOf(motion.push) < 1) {
+				this.#drive = undefined;
+				this.#dropReleased();
+			}
+			return this.#turn(start, motion.place);
+		}
+		const path = glide(motion.place, motion.push, size, keyFriction);
+		this.#drive = undefined;
+		this.#run = { glide: path, startedAt: at, drawnAt: Math.max(at, now) };
+		return this.#turn(start, path.at(this.#run.drawnAt - at));
+	}
+
+	/** How long the globe still turns by a press that may end at any moment. */
+	#restOfPress({ push, drawnAt }: Drive): number {
+		const goal = this.#goal();
+		if (!goal) return 0;
+		const ends = [...this.#keys.values()].map(({ from, until }) => until ?? from + KEYS.press);
+		const left = Math.max(0, Math.max(...ends) - drawnAt);
+		const size = this.#size;
+		const { place, push: last } = drive({ place: this.#map.getCenter(), push }, goal, size, left);
+		const end = drawnAt + left + glide(place, last, size, keyFriction).duration;
+		return Math.max(0, end - performance.now());
+	}
+
+	/** Without motion: goes at once to where a short press would bring the globe. */
+	#jump({ east, north }: Push): void {
+		const map = this.#map;
+		const size = this.#size;
+		const center = map.getCenter();
+		const goal = { east: east * KEYS.speed, north: north * KEYS.speed };
+		const still: Motion = { place: center, push: { east: 0, north: 0 } };
+		const { place, push } = drive(still, goal, size, KEYS.press);
+		const path = glide(place, push, size, keyFriction);
+		const { lng, lat } = path.at(path.duration);
+		// The globe keeps its size.
+		const levels = levelsBelowEquator(center.lat) - levelsBelowEquator(lat);
+		map.jumpTo({ center: [lng, clamp(lat, -90, 90)], zoom: map.getZoom() + levels });
+	}
+
 	#drawRun(run: Run, now: number): HandlerResult | void {
 		const { glide, startedAt, drawnAt } = run;
 		if (drawnAt - startedAt >= glide.duration) {
@@ -535,8 +832,13 @@ class FlywheelHandler implements Handler, Flywheel {
 			return;
 		}
 		run.drawnAt = Math.max(now, drawnAt);
+		return this.#turn(glide.at(drawnAt - startedAt), glide.at(run.drawnAt - startedAt));
+	}
+
+	/** Moves the middle of the map by this way, and draws the next frame too. */
+	#turn(from: Place, to: Place): HandlerResult {
 		const map = this.#map;
-		const way = this.#panBy(glide.at(drawnAt - startedAt), glide.at(run.drawnAt - startedAt));
+		const way = this.#panBy(from, to);
 		// At the highest level the map is flat. There MapLibre does not move it when it is pulled exactly
 		// in its middle. The point beside it lies in the direction of the pull: elsewhere the pull would
 		// also turn the globe around a near pole. The wheel zooms around a point of its own, which must
@@ -565,16 +867,31 @@ class FlywheelHandler implements Handler, Flywheel {
 		return map.project(center).sub(goal);
 	}
 
-	/** Lets the glide end softly. Frames in which the wheel zooms contain both. */
-	#brake(): void {
+	/** How fast the globe turns by itself or by keys. */
+	get #push(): Push | undefined {
 		const run = this.#run;
-		if (!run) return;
-		const push = run.glide.pushAt(run.drawnAt - run.startedAt);
+		return this.#drive?.push ?? run?.glide.pushAt(run.drawnAt - run.startedAt);
+	}
+
+	/** Lets the movement end softly. Frames in which the wheel zooms contain both. */
+	#brake(): void {
+		const push = this.#push;
+		const at = this.#drive?.drawnAt ?? this.#run?.drawnAt;
+		if (!push || at === undefined) return;
+		if (this.#drive) this.#interruptKeys();
 		this.#run = {
 			glide: glide(this.#map.getCenter(), push, this.#size, brake(BRAKE.zooming)),
-			startedAt: run.drawnAt,
-			drawnAt: run.drawnAt
+			startedAt: at,
+			drawnAt: at
 		};
+	}
+
+	/** Lets the keys that are still held wait for the end of a zoom. */
+	#interruptKeys(): void {
+		this.#drive = undefined;
+		this.#dropReleased();
+		for (const key of this.#keys.values()) key.from = -Infinity;
+		this.#keysWait = this.#keys.size > 0;
 	}
 
 	/** Leaves the camera to a movement of MapLibre that has begun, and ends the glide on top of it. */
@@ -629,10 +946,11 @@ class FlywheelHandler implements Handler, Flywheel {
 	}
 
 	#movementEnded(): void {
-		if (!this.#runOut) return;
+		const goesOn = this.#map.isMoving();
 		// Its own movement can end while the other one goes on.
-		if (this.#map.isMoving()) this.#runOut.ended = true;
+		if (this.#runOut && goesOn) this.#runOut.ended = true;
 		else this.#endRunOut();
+		if (this.#keysWait && !goesOn) this.#endWaiting();
 	}
 
 	#endRunOut(): void {
@@ -655,7 +973,10 @@ interface Gestures {
 	_triggerRenderFrame(): void;
 }
 
-/** Takes over the turning of the globe by mouse and finger, until it is stopped or the map removed. */
+/**
+ * Takes over the turning of the globe by mouse, finger and arrow keys, until it is stopped or the map
+ * removed.
+ */
 export function startFlywheel(map: GlobeMap, options: FlywheelOptions): Flywheel {
 	// There is no public way to add a gesture. Tested in tests/browser/flywheel.browser.ts: without it
 	// nothing turns the globe.

@@ -4,17 +4,21 @@ import { Point, type Handler, type HandlerResult, type Map as GlobeMap } from 'm
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
 	brake,
+	drive,
 	FEEL,
 	glide,
 	glideFriction,
 	Hand,
+	keyFriction,
+	KEYS,
 	startFlywheel,
 	stillBehind,
 	type Glide,
+	type Motion,
 	type Place,
 	type Push
 } from './flywheel';
-import { FIRST_CENTER, firstZoom, globeRadius } from './view';
+import { FIRST_CENTER, firstZoom, globeRadius, levelsBelowEquator } from './view';
 
 /** The globe of the first view in a window of 1280 x 800, where the middle of the map can reach the poles. */
 const SIZE = { radius: globeRadius(firstZoom(1280, 800), FIRST_CENTER[1]), furthest: 90 };
@@ -178,6 +182,88 @@ describe('a glide', () => {
 	});
 });
 
+describe('a globe driven by keys', () => {
+	const still: Push = { east: 0, north: 0 };
+	const RIGHT: Push = { east: KEYS.speed, north: 0 };
+	const UP: Push = { east: 0, north: KEYS.speed };
+	const speedOf = ({ push }: Motion) => Math.hypot(push.east, push.north);
+
+	/** Frame after frame of 16 ms. */
+	function driven(from: Motion, goal: Push, ms: number, size = SIZE): Motion[] {
+		const all = [from];
+		for (let at = 0; at < ms; at += 16) all.push(drive(all.at(-1) ?? from, goal, size, 16));
+		return all;
+	}
+
+	/** How far a press of 150 ms turns the middle of the map, in pixels. */
+	function pressed(lat: number, goal: Push, size = SIZE): number {
+		const { place, push } = drive({ place: { lng: 0, lat }, push: still }, goal, size, KEYS.press);
+		const path = glide(place, push, size, keyFriction);
+		expect(KEYS.press + path.duration).toBeLessThan(960);
+		const end = path.at(path.duration);
+		return radians(Math.hypot(end.lng * Math.cos(radians(lat)), end.lat - lat)) * size.radius;
+	}
+
+	test('gets faster in small steps, up to the speed of the keys, and keeps it', () => {
+		const all = driven({ place: { lng: 0, lat: 48 }, push: still }, RIGHT, 3_000).map(speedOf);
+		for (const [i, speed] of all.slice(1).entries()) {
+			expect(speed - (all[i] ?? 0)).toBeGreaterThan(0);
+			expect(speed - (all[i] ?? 0)).toBeLessThan(35);
+		}
+		expect(all.at(-1)).toBeCloseTo(KEYS.speed, 1);
+	});
+
+	test('is the same whatever the length of the frames', () => {
+		const start: Motion = { place: { lng: 0, lat: 20 }, push: { east: -900, north: 100 } };
+		const [one, many] = [drive(start, RIGHT, SIZE, 480), driven(start, RIGHT, 480).at(-1)];
+		expect(many?.place.lng).toBeCloseTo(one.place.lng, 6);
+		expect(many?.push.east).toBeCloseTo(one.push.east, 6);
+	});
+
+	test('a short press turns it by 50 to 150 pixels, also the smallest globe', () => {
+		for (const goal of [RIGHT, UP]) {
+			for (const lat of [-60, 0, 48, 60]) {
+				expect(pressed(lat, goal), `${lat}`).toBeGreaterThan(50);
+				expect(pressed(lat, goal), `${lat}`).toBeLessThan(150);
+			}
+		}
+		const smallest = { ...SIZE, radius: globeRadius(0, 0) };
+		// From here it has only 60 pixels to the pole.
+		for (const goal of [RIGHT, UP]) expect(pressed(48, goal, smallest)).toBeGreaterThan(50);
+	});
+
+	test('takes over any glide without a step, also near a pole', () => {
+		for (const lat of [0, 80, 88]) {
+			for (const angle of [0, 45, 90, 180, 270]) {
+				const path = glide({ lng: 0, lat }, pushTo(angle, 2_000), SIZE, glideFriction);
+				const from: Motion = { place: path.at(40), push: path.pushAt(40) };
+				const { push } = drive(from, RIGHT, SIZE, 4);
+				const change = (to: Push) =>
+					Math.hypot(to.east - from.push.east, to.north - from.push.north);
+				// Before a pole the glide itself brakes hard.
+				const most = change(path.pushAt(44)) + speedOf(from) * 0.03 + 10;
+				expect(change(push), `${lat} ${angle}`).toBeLessThan(most);
+			}
+		}
+	});
+
+	test('stops softly at a pole, and does not turn faster and faster around it', () => {
+		const start: Motion = { place: { lng: 0, lat: 48 }, push: still };
+		const up = driven(start, UP, 8_000);
+		expect(up.at(-1)?.place.lat).toBeCloseTo(90, 1);
+		for (const { place } of up) expect(place.lat).toBeLessThanOrEqual(90);
+		for (const [i, one] of up.slice(1).entries()) {
+			// A frame takes less than a tenth of the speed.
+			expect(speedOf(one)).toBeGreaterThan(speedOf(up[i] ?? one) * 0.9 - 0.1);
+		}
+		const slant = driven(start, { east: 350, north: 350 }, 8_000);
+		for (const [i, { place }] of slant.slice(1).entries()) {
+			const turned = place.lng - (slant[i]?.place.lng ?? NaN);
+			expect(turned).toBeLessThanOrEqual((KEYS.spin * 16) / 1_000 + 1e-6);
+		}
+	});
+});
+
 describe('a hand that lets go', () => {
 	/** A hand that moves evenly to the right from time 0 on, with one event each 10 milliseconds. */
 	function moving(speed: number, ms: number): Hand {
@@ -245,8 +331,17 @@ class FakeMap {
 	center = { lng: 0, lat: 0 };
 	readonly dragPan = { disable: vi.fn() };
 	readonly scrollZoom = { isActive: () => false };
-	readonly container = { clientWidth: 1280, clientHeight: 800, classList: { add: vi.fn() } };
-	readonly listeners = new Set<string>();
+	readonly container = Object.assign(new EventTarget(), {
+		clientWidth: 1280,
+		clientHeight: 800,
+		classList: { add: vi.fn() }
+	});
+	/** Whether MapLibre zooms by itself. */
+	zooming = false;
+	readonly jumpTo = vi.fn(({ center: [lng, lat] }: { center: [number, number] }) => {
+		this.center = { lng, lat };
+	});
+	readonly listeners = new Map<string, (event: object) => void>();
 	flywheel:
 		(Handler & { renderFrame(event: { timeStamp: number }): HandlerResult | void }) | undefined;
 	/** Whether the flywheel has asked for a frame that is not drawn yet. */
@@ -254,16 +349,20 @@ class FakeMap {
 
 	readonly _handlerManager = {
 		_add: (_name: string, handler: never) => (this.flywheel = handler),
-		_triggerRenderFrame: vi.fn()
+		_triggerRenderFrame: () => (this.wantsFrame = true)
 	};
 	readonly #pixels = radians(1) * globeRadius(2, 0);
 
-	getZoom = () => 2;
+	/** Of a globe that keeps its size. */
+	getZoom = () => 2 - levelsBelowEquator(this.center.lat);
 	getCenter = () => this.center;
 	getContainer = () => this.container;
 	getCanvasContainer = () => this.container;
-	on(event: string) {
-		this.listeners.add(event);
+	isZooming = () => this.zooming;
+	isMoving = () => this.zooming || this.flywheel?.isActive() === true;
+	setTransformCameraUpdate = vi.fn();
+	on(event: string, listener: () => void) {
+		this.listeners.set(event, listener);
 		return { unsubscribe: () => this.listeners.delete(event) };
 	}
 	project(place: Place | [number, number]): Point {
@@ -290,9 +389,18 @@ class FakeMap {
 	}
 }
 
-describe('a globe in the hand', () => {
-	beforeEach(() => vi.useFakeTimers({ now: 0 }));
-	afterEach(() => vi.useRealTimers());
+describe('on a map', () => {
+	let page: EventTarget;
+	beforeEach(() => {
+		vi.useFakeTimers({ now: 0 });
+		page = new EventTarget();
+		vi.stubGlobal('window', page);
+		vi.stubGlobal('document', { timeline: { currentTime: null } });
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
 
 	function start({ reducedMotion = false } = {}) {
 		const map = new FakeMap();
@@ -339,9 +447,31 @@ describe('a globe in the hand', () => {
 			const points = xs.map((x) => new Point(x, 400));
 			map.take(handler[name]?.(event(), points, [] as never));
 		};
+		/** An event on the map, or elsewhere. Says whether the browser still does what it usually does. */
+		const send = (type: string, more: object = {}, target: EventTarget = map.container) => {
+			const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), more);
+			Object.defineProperty(event, 'timeStamp', { value: performance.now() });
+			return target.dispatchEvent(event);
+		};
+		const keyDown = (key: string, more = {}) => send('keydown', { key, code: key, ...more });
+		const keyUp = (key: string, more = {}) => send('keyup', { key, code: key, ...more });
 		/** By how many pixels the globe has been turned to the right. */
 		const turned = () => map.project({ lng: 0, lat: 0 }).x - 640;
-		return { map, flywheel, handler, frames, press, move, release, pull, touch, turned };
+		return {
+			map,
+			flywheel,
+			handler,
+			frames,
+			press,
+			move,
+			release,
+			pull,
+			touch,
+			turned,
+			send,
+			keyDown,
+			keyUp
+		};
 	}
 
 	test('follows with a delay, catches up while the hand rests, and then draws nothing', () => {
@@ -582,5 +712,195 @@ describe('a globe in the hand', () => {
 		expect(map.listeners.size).toBe(0);
 		expect([flywheel.held, flywheel.restsIn]).toEqual([false, 0]);
 		expect([handler.isActive(), handler.isEnabled()]).toEqual([false, false]);
+	});
+
+	describe('turned by the arrow keys', () => {
+		/** By how many pixels the middle has moved to the east and to the north. */
+		const moved = ({ map }: ReturnType<typeof start>) => {
+			const { x, y } = map.project({ lng: 0, lat: 0 });
+			return { east: 640 - x, north: y - 400 };
+		};
+
+		test('says that it is driven only when a key is held for longer than a short press', () => {
+			const { flywheel, frames, keyDown, keyUp } = start();
+			keyDown('ArrowRight');
+			frames(112);
+			expect(flywheel.driven).toBe(false);
+			// The rest of the shortest press and its glide.
+			expect(flywheel.restsIn).toBeGreaterThan(500);
+			expect(flywheel.restsIn).toBeLessThan(1_000);
+			frames(48);
+			expect([flywheel.driven, flywheel.restsIn, flywheel.held]).toEqual([true, 0, false]);
+			frames(3_000);
+			keyUp('ArrowRight');
+			frames(16);
+			expect(flywheel.driven).toBe(false);
+			expect(flywheel.restsIn).toBeGreaterThan(500);
+			expect(flywheel.restsIn).toBeLessThan(2_000);
+			frames(2_000);
+			expect(flywheel.restsIn).toBe(0);
+			expect(frames(1_000)).toBe(0);
+		});
+
+		test('goes as far by every short press, and rests within a second', () => {
+			const ways = [0, 5, 60, 149].map((ms) => {
+				const one = start();
+				one.keyDown('ArrowLeft');
+				vi.advanceTimersByTime(ms);
+				one.keyUp('ArrowLeft');
+				one.frames(1_000 - ms);
+				expect(one.handler.isActive()).toBe(false);
+				expect(one.frames(1_000)).toBe(0);
+				return -moved(one).east;
+			});
+			for (const way of ways) {
+				expect(way).toBeGreaterThan(50);
+				expect(way).toBeLessThan(150);
+				expect(way).toBeCloseTo(ways[0] ?? NaN, 0);
+			}
+		});
+
+		test('turns diagonally by two, and not by opposite ones', () => {
+			const both = start();
+			both.keyDown('ArrowRight');
+			both.keyDown('ArrowUp');
+			both.frames(300);
+			const { east, north } = moved(both);
+			expect(east).toBeGreaterThan(30);
+			expect(north).toBeCloseTo(east, 0);
+
+			const opposite = start();
+			opposite.keyDown('ArrowRight');
+			opposite.keyDown('ArrowLeft');
+			expect(opposite.frames(500)).toBeLessThanOrEqual(2);
+			expect(moved(opposite).east).toBeCloseTo(0);
+			// The one that stays turns it now.
+			opposite.keyUp('ArrowRight');
+			opposite.frames(500);
+			expect(moved(opposite).east).toBeLessThan(-50);
+			// A short press against it does not hold it up for ever.
+			opposite.keyDown('ArrowRight');
+			opposite.keyUp('ArrowRight');
+			opposite.frames(1_000);
+			expect(opposite.flywheel.driven).toBe(true);
+		});
+
+		test('runs out when the release of the key is not heard', () => {
+			const lost: Record<string, (one: ReturnType<typeof start>) => void> = {
+				'the map loses the focus': ({ send }) => void send('focusout'),
+				'the window loses the focus': ({ send }) => void send('blur', {}, page),
+				'a shortcut of the system': ({ keyDown }) => void keyDown('Meta', { metaKey: true })
+			};
+			for (const [name, lose] of Object.entries(lost)) {
+				const one = start();
+				one.keyDown('ArrowRight');
+				one.frames(2_000);
+				lose(one);
+				one.frames(16);
+				expect(one.flywheel.driven, name).toBe(false);
+				one.frames(2_000);
+				expect(one.handler.isActive(), name).toBe(false);
+				expect(one.frames(1_000), name).toBe(0);
+			}
+		});
+
+		test('takes the arrows from the browser, but no other key and no shortcut', () => {
+			const { frames, keyDown, handler } = start();
+			for (const shiftKey of [false, true]) expect(keyDown('ArrowUp', { shiftKey })).toBe(false);
+			expect(keyDown('+')).toBe(true);
+			expect(keyDown('ArrowLeft', { altKey: true })).toBe(true);
+			frames(2_000);
+			expect(handler.isActive()).toBe(false);
+
+			keyDown('ArrowUp', { shiftKey: true });
+			expect(frames(200)).toBe(0);
+		});
+
+		test('knows a key of the numbers by its place, also when Shift changes its name', () => {
+			const { flywheel, frames, keyDown, keyUp } = start();
+			keyDown('ArrowLeft', { code: 'Numpad4' });
+			frames(500);
+			keyUp('4', { code: 'Numpad4' });
+			frames(16);
+			expect(flywheel.driven).toBe(false);
+		});
+
+		test('is grabbed by a press, and turned again by a key that is still held', () => {
+			const one = start();
+			one.keyDown('ArrowRight');
+			one.frames(1_000);
+			const before = moved(one).east;
+			one.press();
+			one.keyDown('ArrowRight', { repeat: true });
+			one.frames(300);
+			expect(moved(one).east).toBe(before);
+			expect([one.flywheel.held, one.flywheel.driven]).toEqual([true, false]);
+
+			one.release();
+			expect(one.frames(200)).toBeLessThanOrEqual(1);
+			one.keyDown('ArrowRight', { repeat: true });
+			one.frames(200);
+			expect(one.flywheel.driven).toBe(true);
+			expect(moved(one).east).toBeGreaterThan(before);
+		});
+
+		test('waits for the end of a zoom, also after a short press', () => {
+			for (const held of [true, false]) {
+				const one = start();
+				one.map.zooming = true;
+				one.keyDown('ArrowRight');
+				one.frames(50);
+				if (!held) one.keyUp('ArrowRight');
+				one.frames(200);
+				expect(moved(one).east).toBeCloseTo(0);
+
+				one.map.zooming = false;
+				one.map.listeners.get('moveend')?.({});
+				one.frames(1_000);
+				expect(moved(one).east).toBeGreaterThan(50);
+				expect(one.flywheel.driven).toBe(held);
+				if (!held) expect(moved(one).east).toBeLessThan(150);
+			}
+		});
+
+		test('draws nothing while it is held against a pole', () => {
+			const { map, frames, handler, keyDown, keyUp } = start();
+			map.center = { lng: 0, lat: 88 };
+			keyDown('ArrowUp');
+			frames(6_000);
+			expect(map.center.lat).toBeCloseTo(90, 0);
+			expect(frames(1_000)).toBe(0);
+			expect(handler.isActive()).toBe(false);
+			keyUp('ArrowUp');
+			expect(frames(100)).toBe(0);
+			keyDown('ArrowDown');
+			frames(500);
+			expect(map.center.lat).toBeLessThan(85);
+		});
+
+		test('with reduced motion jumps as far as a short press turns it', () => {
+			for (const key of ['ArrowRight', 'ArrowUp']) {
+				const [usual, reduced] = [start(), start({ reducedMotion: true })];
+				usual.keyDown(key);
+				usual.keyUp(key);
+				usual.frames(1_000);
+				reduced.keyDown(key);
+				reduced.keyUp(key);
+				expect(reduced.map.jumpTo).toHaveBeenCalledOnce();
+				expect(reduced.frames(1_000)).toBe(0);
+				expect(moved(reduced).east).toBeCloseTo(moved(usual).east, 0);
+				expect(moved(reduced).north).toBeCloseTo(moved(usual).north, 0);
+			}
+		});
+
+		test('no longer listens after it was stopped', () => {
+			const { flywheel, frames, keyDown } = start();
+			keyDown('ArrowRight');
+			frames(500);
+			flywheel.stop();
+			expect(flywheel.driven).toBe(false);
+			expect(keyDown('ArrowRight')).toBe(true);
+			expect(frames(500)).toBeLessThanOrEqual(1);
+		});
 	});
 });
