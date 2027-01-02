@@ -7,10 +7,12 @@ import { jump, openGlobe, type Place } from './globe.ts';
 import {
 	atRest,
 	gesture,
+	hold,
 	pass,
 	record,
 	steadyClock,
 	steps,
+	strike,
 	type Frame,
 	type Gesture,
 	type Step
@@ -23,41 +25,12 @@ test.beforeAll(startFirefox, FIRST_START);
 const slow = { timeout: 120_000 };
 const START: Place = [5, 20];
 
-type Arrow = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
-/** What a finger does to a key, and how many milliseconds after the beginning. */
-type Stroke = readonly [ms: number, does: 'press' | 'repeat' | 'release', key: Arrow];
-
 /** Opens the globe with a clock that goes by the frames, and with the focus on the map. */
 async function open(site: Site): Promise<Page> {
 	const page = await openGlobe(site);
 	await steadyClock(page);
 	await page.focus('canvas');
 	return page;
-}
-
-/** Presses and releases keys at exact times. Returns when it did that, by the clock of the page. */
-function strike(page: Page, strokes: readonly Stroke[]): Promise<number[]> {
-	return page.evaluate(async (strokes) => {
-		const start = performance.now();
-		const times: number[] = [];
-		for (const [ms, does, key] of strokes) {
-			const left = start + ms - performance.now();
-			if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
-			const init = { key, code: key, bubbles: true, cancelable: true, repeat: does === 'repeat' };
-			const event = new KeyboardEvent(does === 'release' ? 'keyup' : 'keydown', init);
-			Object.defineProperty(event, 'timeStamp', { value: performance.now() });
-			window.__ventusMap?.getCanvas().dispatchEvent(event);
-			times.push(performance.now());
-		}
-		return times;
-	}, strokes);
-}
-
-/** A key that is held, with the repetitions of the system. */
-function hold(key: Arrow, ms: number): Stroke[] {
-	const repeats: Stroke[] = [];
-	for (let at = 400; at < ms; at += 32) repeats.push([at, 'repeat', key]);
-	return [[0, 'press', key], ...repeats, [ms, 'release', key]];
 }
 
 /** Records from before `action` until the globe rests. */

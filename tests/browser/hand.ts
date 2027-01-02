@@ -185,16 +185,57 @@ export function gesture(page: Page, pointer: Pointer, gesture: Gesture) {
 	);
 }
 
-/** Two fingers beside each other move apart from `spread[0]` to `spread[1]` pixels around a place. */
-export function pinch(page: Page, middle: Point, spread: Point, moving: number): Promise<void> {
+export type Arrow = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
+/** What a finger does to a key, and how many milliseconds after the beginning. */
+export type Stroke = readonly [ms: number, does: 'press' | 'repeat' | 'release', key: Arrow];
+
+/** Presses and releases keys at exact times. Returns when it did that, by the clock of the page. */
+export function strike(page: Page, strokes: readonly Stroke[]): Promise<number[]> {
+	return page.evaluate(async (strokes) => {
+		const start = performance.now();
+		const times: number[] = [];
+		for (const [ms, does, key] of strokes) {
+			const left = start + ms - performance.now();
+			if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+			const init = { key, code: key, bubbles: true, cancelable: true, repeat: does === 'repeat' };
+			const event = new KeyboardEvent(does === 'release' ? 'keyup' : 'keydown', init);
+			Object.defineProperty(event, 'timeStamp', { value: performance.now() });
+			window.__ventusMap?.getCanvas().dispatchEvent(event);
+			times.push(performance.now());
+		}
+		return times;
+	}, strokes);
+}
+
+/** A key that is held, with the repetitions of the system. */
+export function hold(key: Arrow, ms: number): Stroke[] {
+	const repeats: Stroke[] = [];
+	for (let at = 400; at < ms; at += 32) repeats.push([at, 'repeat', key]);
+	return [[0, 'press', key], ...repeats, [ms, 'release', key]];
+}
+
+/** Two fingers beside each other move apart from `spread[0]` to `spread[1]` pixels around a place, and by `way`. */
+export function pinch(
+	page: Page,
+	middle: Point,
+	spread: Point,
+	moving: number,
+	way: Point = [0, 0]
+): Promise<void> {
 	return page.evaluate(
-		async ([x, y], [narrow, wide], moving) => {
+		async ([x, y], [narrow, wide], moving, way) => {
 			const canvas = window.__ventusMap?.getCanvas();
 			if (!canvas) throw new Error('no map');
-			const send = (name: string, width: number, fingers: number) => {
+			const send = (name: string, width: number, fingers: number, part: number) => {
+				const clientY = y + way[1] * part;
 				const touches = [-1, 1].map(
 					(side, identifier) =>
-						new Touch({ identifier, target: canvas, clientX: x + (side * width) / 2, clientY: y })
+						new Touch({
+							identifier,
+							target: canvas,
+							clientX: x + way[0] * part + (side * width) / 2,
+							clientY
+						})
 				);
 				const left = touches.slice(0, fingers);
 				canvas.dispatchEvent(
@@ -208,17 +249,18 @@ export function pinch(page: Page, middle: Point, spread: Point, moving: number):
 				);
 			};
 			const start = performance.now();
-			send('touchstart', narrow, 2);
+			send('touchstart', narrow, 2, 0);
 			for (let part = 0; part < 1;) {
 				await new Promise((resolve) => requestAnimationFrame(resolve));
 				part = Math.min(1, (performance.now() - start) / moving);
-				send('touchmove', narrow + (wide - narrow) * part, 2);
+				send('touchmove', narrow + (wide - narrow) * part, 2, part);
 			}
-			send('touchend', wide, 0);
+			send('touchend', wide, 0, 1);
 		},
 		middle,
 		spread,
-		moving
+		moving,
+		way
 	);
 }
 

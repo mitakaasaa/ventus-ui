@@ -404,8 +404,10 @@ describe('on a map', () => {
 
 	function start({ reducedMotion = false } = {}) {
 		const map = new FakeMap();
+		const onletgo = vi.fn();
 		const flywheel = startFlywheel(map as unknown as GlobeMap, {
-			reducedMotion: () => reducedMotion
+			reducedMotion: () => reducedMotion,
+			onletgo
 		});
 		const handler = map.flywheel;
 		if (!handler) throw new Error('the map has no flywheel');
@@ -460,6 +462,7 @@ describe('on a map', () => {
 		return {
 			map,
 			flywheel,
+			onletgo,
 			handler,
 			frames,
 			press,
@@ -623,6 +626,35 @@ describe('on a map', () => {
 		keyDown('ArrowRight');
 		frames(500);
 		expect([flywheel.driven, flywheel.turned]).toEqual([true, false]);
+	});
+
+	test('says when a hand lets go, moved or not, lost or not, but not when none was there', () => {
+		const { flywheel, handler, onletgo, press, move, release, pull, touch } = start();
+		onletgo.mockImplementation(() => expect(flywheel.held).toBe(false));
+		release();
+		handler.reset();
+		expect(onletgo).not.toHaveBeenCalled();
+
+		const endings: (() => void)[] = [
+			release,
+			() => move(500, { buttons: 0 }),
+			() => handler.reset(),
+			() => (pull(), release())
+		];
+		for (const [i, end] of endings.entries()) {
+			press();
+			end();
+			expect(onletgo).toHaveBeenCalledTimes(i + 1);
+		}
+		onletgo.mockClear();
+		for (const end of ['touchend', 'touchcancel'] as const) {
+			touch('touchstart', [500, 600]);
+			if (end === 'touchend') touch(end, [500]);
+			expect(onletgo).not.toHaveBeenCalled();
+			touch(end, []);
+			expect(onletgo).toHaveBeenCalledOnce();
+			onletgo.mockClear();
+		}
 	});
 
 	test('a press that trembles is no turn', () => {
