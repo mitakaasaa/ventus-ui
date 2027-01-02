@@ -1,7 +1,12 @@
 // Everything a browser test needs: `test` with `startSite`, which starts the fake backend, the
 // built site and Firefox, and stops them after the test, also after a failed one.
 import { fileURLToPath } from 'node:url';
-import puppeteer, { type Browser, type HTTPRequest, type Page } from 'puppeteer-core';
+import puppeteer, {
+	type Browser,
+	type ConsoleMessage,
+	type HTTPRequest,
+	type Page
+} from 'puppeteer-core';
 import { inject, test as base } from 'vitest';
 import { shellEnvironment } from './environment.ts';
 import {
@@ -182,6 +187,8 @@ async function openPage(
 	const context = await browser.createBrowserContext();
 	onStop(() => context.close());
 	const page = await context.newPage();
+	// Before the context, which would take the tab away at once.
+	onStop(leave);
 
 	async function decide(request: HTTPRequest): Promise<void> {
 		const url = request.url();
@@ -219,10 +226,33 @@ async function openPage(
 		});
 		await page.setRequestInterception(true);
 	}
-	page.on('console', (message) => {
+	const noteMessage = (message: ConsoleMessage) => {
 		if (message.type() === 'error') noteError(message.text());
-	});
-	page.on('pageerror', (error) => noteError(String(error)));
+	};
+	const notePageError = (error: unknown) => noteError(String(error));
+	page.on('console', noteMessage);
+	page.on('pageerror', notePageError);
+
+	/**
+	 * Firefox does not intercept a request that reaches it just after its tab is gone: a tile of a
+	 * map that still moves would be asked for at the real server. So the page goes first, and the
+	 * tab after it.
+	 */
+	async function leave(): Promise<void> {
+		if (page.isClosed()) return;
+		// Events arrive in order: after an answer of the page, those from before it are here too.
+		await Promise.race([page.evaluate(() => 0), Bun.sleep(2_000)]).catch(() => {});
+		// Requests that break off now are no errors of the page.
+		page.off('console', noteMessage);
+		page.off('pageerror', notePageError);
+		// If this fails, the proxy still stops what gets past the interception, and the test fails.
+		await page.goto('about:blank', { timeout: 5_000 }).catch(() => {});
+	}
+	const closeTab = page.close.bind(page);
+	page.close = async (options) => {
+		await leave();
+		await closeTab(options);
+	};
 
 	await page.evaluateOnNewDocument(() => {
 		Object.assign(window, { __ventusTest: true });
@@ -230,8 +260,6 @@ async function openPage(
 	await page.emulateLocale(language);
 	await page.setViewport({ width, height });
 	await page.goto(new URL(path, siteUrl).href);
-	// Events arrive in order: after an answer of the page, those from before it are here too.
-	onStop(() => Promise.race([page.evaluate(() => 0), Bun.sleep(2_000)]));
 	return page;
 }
 

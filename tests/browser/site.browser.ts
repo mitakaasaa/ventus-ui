@@ -98,6 +98,34 @@ test('requests to other hosts, also of a worker, get the answers of the test', a
 	expect(received).toEqual({ planet: 'the planet', tile: [404, 1, 2, 3] });
 });
 
+test('what a page asks for while it is closed still gets the answer of the test', async ({
+	startSite
+}) => {
+	const site = await startSite();
+	const asked: string[] = [];
+	const page = await site.open('/', {
+		answers: [
+			[
+				/^https:\/\/tiles\.example\//,
+				(address) => {
+					asked.push(address);
+					return { status: 204 };
+				}
+			]
+		]
+	});
+	await page.evaluate(() => {
+		addEventListener('pagehide', () => {
+			// `keepalive`, so that the request always outlives the page. Others do so by chance.
+			void fetch('https://tiles.example/last', { keepalive: true }).catch(() => {});
+		});
+	});
+
+	await page.close();
+
+	expect(asked).toEqual(['https://tiles.example/last']);
+});
+
 test('two sites at the same time have their own address, backend and storage', async ({
 	startSite
 }) => {
