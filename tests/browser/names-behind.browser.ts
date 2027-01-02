@@ -7,7 +7,7 @@ import { expect } from 'vitest';
 import { MOVED_COUNTRIES, withMovedNames } from '../../src/lib/globe/moved-names.ts';
 import { edgeRadius, globeRadius, horizonAngle, lowestZoom } from '../../src/lib/globe/view.ts';
 import { savedTiles as savedFiles } from '../saved-tiles.ts';
-import { jump, openGlobe, settle, type Place } from './globe.ts';
+import { jump, openGlobe, reopenWithReducedMotion, settle, type Place } from './globe.ts';
 import { atRest, gesture, pass, steadyClock } from './hand.ts';
 import { FIRST_START, startFirefox, test, type Site, type SiteOptions } from './site.ts';
 import { savedTiles, serveSavedTiles } from './tiles.ts';
@@ -68,6 +68,8 @@ interface Picture {
 	readonly zoom: number;
 	readonly lng: number;
 	readonly lat: number;
+	/** How visible all names are meant to be, from 0 to 1: they fade while a hand turns the globe. */
+	readonly fade: number;
 	/** How strong the strongest pixel of each name is, from 0 to 1, by its index in `names`. */
 	readonly seen: readonly (readonly [name: number, opacity: number])[];
 	/** How far the furthest pixel that is not empty is from the middle of the map. */
@@ -106,6 +108,9 @@ async function watchNames(page: Page): Promise<void> {
 				// What was drawn can be read until the browser shows it.
 				gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
 				const pixels = new Uint32Array(bytes.buffer);
+				const fade = Number(map.getPaintProperty('places', 'text-opacity') ?? 1);
+				// A weaker pixel does not tell its colour exactly enough.
+				const weakest = Math.max(40, 64 * fade);
 				const seen = new Map<number, number>();
 				let reach = 0;
 				for (let i = 0; i < pixels.length; i++) {
@@ -113,17 +118,16 @@ async function watchNames(page: Page): Promise<void> {
 					const [x, y] = [(i % width) + 0.5, Math.floor(i / width) + 0.5];
 					reach = Math.max(reach, Math.hypot(x - width / 2, y - height / 2));
 					const alpha = bytes[i * 4 + 3] ?? 0;
-					// A weaker pixel does not tell its colour exactly enough.
-					if (alpha < 64) continue;
+					if (alpha < weakest) continue;
 					// Of a name that the window cuts off, perhaps only the blurred edge is left.
 					const isCut = [x, width - x, y, height - y].includes(0.5);
 					const digit = (channel: number) =>
 						Math.round(((bytes[i * 4 + channel] ?? 0) * 255) / alpha / STEP);
 					const name = digit(0) + digit(1) * BASE + digit(2) * BASE ** 2 - 1;
-					seen.set(name, Math.max(seen.get(name) ?? 0, isCut ? 1 : alpha / 255));
+					seen.set(name, Math.max(seen.get(name) ?? 0, isCut ? fade : alpha / 255));
 				}
 				const { lng, lat } = map.getCenter();
-				pictures.push({ height, zoom: map.getZoom(), lng, lat, seen: [...seen], reach });
+				pictures.push({ height, zoom: map.getZoom(), lng, lat, fade, seen: [...seen], reach });
 			});
 		},
 		names.map(({ key }) => key)
@@ -139,16 +143,7 @@ async function openNames(
 ): Promise<Page> {
 	const site = await startSite({ tilesUrl: tiles.url });
 	const page = await openGlobe(site, { ...SIZE, language, direct: true });
-	if (reducedMotion) {
-		// Firefox cannot be told by the test to prefer reduced motion for one page.
-		await page.evaluateOnNewDocument(() => {
-			const original = window.matchMedia.bind(window);
-			window.matchMedia = (query) =>
-				original(query.includes('prefers-reduced-motion') ? 'all' : query);
-		});
-		await page.goto(`${site.url}/globe`);
-		await page.waitForFunction(() => window.__ventusMap?.getLayer('stations'));
-	}
+	if (reducedMotion) await reopenWithReducedMotion(site, page);
 	await watchNames(page);
 	await steadyClock(page);
 	// The first of them still have the colours of the site.
@@ -170,6 +165,42 @@ async function during(page: Page, move: () => Promise<unknown>): Promise<Picture
 	await pass(page, 1_000);
 	expect(await takePictures(page)).toEqual([]);
 	return pictures;
+}
+
+/**
+ * Turns the globe without a hand, so that its names stay, and keeps its size as a hand does. By so many
+ * pixels per second in its middle, to the right and down. A gliding one is slower and slower.
+ */
+function turn(
+	page: Page,
+	[right, down]: readonly [number, number],
+	ms: number,
+	gliding = false
+): Promise<void> {
+	return page.evaluate(
+		async (right, down, ms, gliding) => {
+			const map = window.__ventusMap;
+			if (!map) throw new Error('no map');
+			const cos = (degrees: number) => Math.cos((degrees * Math.PI) / 180);
+			const [{ lng, lat }, zoom] = [map.getCenter(), map.getZoom()];
+			const pixelsPerDegree = (512 * 2 ** zoom) / 360 / cos(lat);
+			const start = performance.now();
+			for (let part = 0; part < 1;) {
+				await new Promise((resolve) => requestAnimationFrame(resolve));
+				part = Math.min(1, (performance.now() - start) / ms);
+				const way = ((gliding ? part * (1 - part / 2) : part) * ms) / 1000 / pixelsPerDegree;
+				const to = lat + down * way;
+				map.jumpTo({
+					center: [lng - (right * way) / cos(lat), to],
+					zoom: zoom + Math.log2(cos(to) / cos(lat))
+				});
+			}
+		},
+		right,
+		down,
+		ms,
+		gliding
+	);
 }
 
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
@@ -202,19 +233,25 @@ function isInMiddle(picture: Picture, name: Name): boolean {
 	return degreesBehind(picture, name) < 0 && fromMiddle < edgeOf(picture) / 3;
 }
 
-/** In every picture all names lie whole on the globe, and none of them is fading. */
+/** In every picture all names lie whole on the globe, and none of them fades by itself. */
 function expectOnGlobe(pictures: readonly Picture[]): void {
 	const wrong = pictures.flatMap((picture, frame) => {
 		const beyond = picture.reach - edgeOf(picture);
+		const { fade } = picture;
+		// Two letters beside each other, and the halo of each: together they let less through than one.
+		const strongest = 1 - (1 - fade) ** 4;
 		return [
 			...(beyond > 0 ? [`frame ${frame}: ${beyond} pixels beyond the edge`] : []),
+			...(fade === 0 && picture.reach > 0 ? [`frame ${frame}: names that are switched off`] : []),
 			...picture.seen.flatMap(([index, opacity]) => {
 				const name = names[index];
 				if (!name) return [`frame ${frame}: an unknown name`];
 				const behind = degreesBehind(picture, name);
 				return [
 					...(behind > 0.1 ? [`frame ${frame}: ${name.key} ${behind} degrees behind`] : []),
-					...(opacity < 0.95 ? [`frame ${frame}: ${name.key} is fading: ${opacity}`] : [])
+					...(opacity < fade * 0.95 || opacity > strongest + 0.05
+						? [`frame ${frame}: ${name.key} is fading: ${opacity} instead of ${fade}`]
+						: [])
 				];
 			})
 		];
@@ -256,10 +293,18 @@ const inMiddle = (pictures: readonly Picture[]) =>
 	);
 
 const TURNS = [
-	['slow', 'countries and continents', [5, 30], 1.2, [-150, 30], 2_500, ['continent', 'country']],
-	['quick', 'countries and continents', [5, 30], 1.2, [-2_000, 300], 250, ['continent', 'country']],
+	['slow', 'countries and continents', [5, 30], 1.2, [-180, 0], 2_500, ['continent', 'country']],
+	[
+		'quick',
+		'countries and continents',
+		[5, 30],
+		1.2,
+		[-1_600, 100],
+		2_500,
+		['continent', 'country']
+	],
 	['slow', 'cities', [-30, 15], 3, [150, 0], 2_500, ['city', 'country']],
-	['quick', 'cities', [-30, 15], 3, [1_500, 0], 250, ['city', 'country']]
+	['quick', 'cities', [-30, 15], 3, [1_500, 0], 2_500, ['city', 'country']]
 ] as const;
 
 test.for(TURNS)(
@@ -269,18 +314,46 @@ test.for(TURNS)(
 		const page = await openNames(startSite);
 		await jump(page, center, zoom);
 
-		const pictures = await during(page, () =>
-			// A slow hand rests before it lets go, a quick one lets the globe glide on.
-			gesture(page, 'mouse', { from: MIDDLE, speed, moving, resting: kind === 'slow' ? 150 : 0 })
-		);
+		const pictures = await during(page, () => turn(page, speed, moving, kind === 'quick'));
 
 		expect(pictures.length).toBeGreaterThan(100);
+		expect(pictures.filter(({ fade }) => fade !== 1)).toEqual([]);
 		expectOnGlobe(pictures);
 		for (const kind of gone) expect(kindsGone(pictures)).toContain(kind);
 		if (kind === 'quick') return;
 		expect(flickers(pictures)).toEqual([]);
 		// Nor do they go too early. MapLibre counts some room around the letters as a part of the name.
 		expect(Math.min(...pictures.map((one) => edgeOf(one) - one.reach))).toBeLessThan(10);
+	}
+);
+
+test.for([
+	['countries and continents', [5, 30], 1.2, [-2_000, 300], 'country'],
+	['cities', [-30, 15], 3, [3_000, 0], 'city']
+] as const)(
+	'while a push by hand lets %s fade out and in, none is seen through the globe or beyond its edge',
+	slow,
+	async ([, center, zoom, speed, gone], { startSite }) => {
+		const page = await openNames(startSite);
+		await jump(page, center, zoom);
+
+		const pictures = await during(page, () =>
+			gesture(page, 'mouse', { from: MIDDLE, speed, moving: 250 })
+		);
+
+		expectOnGlobe(pictures);
+		const [first, last] = [
+			pictures.findIndex(({ fade }) => fade === 0),
+			pictures.findLastIndex(({ fade }) => fade === 0)
+		];
+		const [out, back] = [pictures.slice(0, first), pictures.slice(last + 1)];
+		// They went behind it while the others were still seen.
+		expect(kindsGone(out)).toContain(gone);
+		for (const fading of [out, back.filter(({ fade }) => fade < 1)]) {
+			expect(fading.length).toBeGreaterThan(15);
+			expect(fading.filter(({ seen }) => seen.length > 0).length).toBeGreaterThan(10);
+		}
+		expect(pictures.at(-1)?.fade).toBe(1);
 	}
 );
 
@@ -362,15 +435,21 @@ test('with reduced motion nothing fades either', slow, async ({ startSite }) => 
 	await jump(page, [5, 30], 1.2);
 	await page.mouse.move(...MIDDLE);
 
+	const byHand = await during(page, () =>
+		gesture(page, 'mouse', { from: MIDDLE, speed: [-1_500, 300], moving: 250 })
+	);
+	// The hand hides the names at once. So that some go behind the globe, this turns it without one.
+	await jump(page, [5, 30], 1.2);
+	const turned = await during(page, () => turn(page, [-300, 0], 1_500));
 	const pictures = [
-		...(await during(page, () =>
-			gesture(page, 'mouse', { from: MIDDLE, speed: [-1_500, 300], moving: 250 })
-		)),
+		...byHand,
+		...turned,
 		...(await during(page, () => page.mouse.wheel({ deltaY: -240 })))
 	];
 
 	expectOnGlobe(pictures);
 	expect(kindsGone(pictures)).toContain('country');
+	expect(pictures.filter(({ fade }) => fade > 0 && fade < 1)).toEqual([]);
 });
 
 const CENTERS: readonly Place[] = [
@@ -400,10 +479,9 @@ test.for(['en', 'ru'])(
 		expect(views.filter(({ seen }) => seen.length > 0).length).toBeGreaterThan(80);
 
 		await jump(page, [-20, 0], 3.2);
-		const push = { from: MIDDLE, speed: [200, 0], moving: 2_500, resting: 150 } as const;
-		const turn = await during(page, () => gesture(page, 'mouse', push));
-		expectOnGlobe(turn);
-		expect(kindsGone(turn)).toContain('country');
+		const turned = await during(page, () => turn(page, [200, 0], 2_500));
+		expectOnGlobe(turned);
+		expect(kindsGone(turned)).toContain('country');
 	}
 );
 
@@ -437,9 +515,7 @@ test(
 		await pass(page, 100);
 		await takePictures(page);
 
-		const pictures = await during(page, () =>
-			gesture(page, 'mouse', { from: MIDDLE, speed: [80, 0], moving: 1_500, resting: 150 })
-		);
+		const pictures = await during(page, () => turn(page, [80, 0], 1_500));
 
 		expectOnGlobe(pictures);
 		const isSeen = ({ seen }: Picture) => seen.some(([index]) => names[index]?.key === name);
@@ -449,7 +525,8 @@ test(
 );
 
 test.for([
-	[2, [20, 45], [60, 80]],
+	// To the south, or the level would fall below 2, where most of these names are not drawn.
+	[2, [20, 45], [60, -80]],
 	[4, [15, 50], [60, -60]]
 ] as const)(
 	'names in the middle do not flicker during a slow turn at level %i',
@@ -458,9 +535,7 @@ test.for([
 		const page = await openNames(startSite);
 		await jump(page, center, zoom);
 
-		const pictures = await during(page, () =>
-			gesture(page, 'mouse', { from: MIDDLE, speed, moving: 2_500, resting: 150 })
-		);
+		const pictures = await during(page, () => turn(page, speed, 2_500));
 
 		expect(flickers(pictures)).toEqual([]);
 		expect(inMiddle(pictures).size).toBeGreaterThan(3);

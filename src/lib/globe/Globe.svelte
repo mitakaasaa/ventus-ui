@@ -17,6 +17,7 @@
 	import { startFlywheel, type Flywheel } from './flywheel';
 	import GlobeEdge from './GlobeEdge.svelte';
 	import { globeTexts } from './messages';
+	import { NameFade } from './name-fade';
 	import {
 		globeStyle,
 		hideOutlines,
@@ -178,6 +179,7 @@
 		let created: GlobeMap | undefined;
 		let stopWatching: (() => void) | undefined;
 		let flywheel: Flywheel | undefined;
+		let names: NameFade | undefined;
 
 		async function start(): Promise<void> {
 			if (!hasWebGl2()) {
@@ -188,9 +190,8 @@
 			if (gone) return;
 			const colours = readColours();
 			const globe = (created = createMap(maplibre, colours));
-			const turning = startFlywheel(globe, {
-				reducedMotion: () => prefersReducedMotion.current
-			});
+			const reducedMotion = () => prefersReducedMotion.current;
+			const turning = startFlywheel(globe, { reducedMotion, onletgo: () => names?.letGo() });
 			flywheel = turning;
 			// Before the first frame, so that all of them are counted.
 			if (Display) debug = { Display, map: globe };
@@ -202,6 +203,7 @@
 				// What this changes exists from the first frame on, which comes before any tile with a name.
 				globe.once('render', () => drawOnlyWholeNames(globe));
 				followContinents(globe);
+				names = new NameFade(globe, turning, { reducedMotion });
 				map = globe;
 				if (window.__ventusTest) window.__ventusMap = globe;
 				stopWatching = watchTiles(
@@ -226,6 +228,7 @@
 		return () => {
 			gone = true;
 			stopWatching?.();
+			names?.stop();
 			flywheel?.stop();
 			created?.remove();
 			delete window.__ventusMap;

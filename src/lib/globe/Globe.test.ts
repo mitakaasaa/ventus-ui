@@ -29,11 +29,17 @@ class FakeMap {
 	readonly touchZoomRotate = { disableRotation: vi.fn() };
 	readonly keyboard = { disableRotation: vi.fn() };
 	readonly setLayoutProperty = vi.fn();
+	readonly setPaintProperty = vi.fn();
+	readonly _requestRenderFrame = vi.fn<(task: () => void) => number>(() => 7);
+	readonly _cancelRenderFrame = vi.fn();
 	readonly setFilter = vi.fn();
 	readonly setStyle = vi.fn();
 	readonly remove = vi.fn();
 	readonly setPixelRatio = vi.fn();
-	readonly style = { placement: { collisionIndex: new FakeIndex() } };
+	readonly style = {
+		placement: { collisionIndex: new FakeIndex() },
+		_updatePlacement: () => true
+	};
 	zoom = 1;
 
 	constructor(readonly options: MapOptions) {
@@ -276,7 +282,8 @@ test.for(['', '?grab=direct', '?grab=heavy'])(
 		const map = await createdMap();
 
 		expect(startFlywheel).toHaveBeenCalledExactlyOnceWith(map, {
-			reducedMotion: expect.any(Function)
+			reducedMotion: expect.any(Function),
+			onletgo: expect.any(Function)
 		});
 	}
 );
@@ -290,6 +297,50 @@ test('leaving stops the flywheel before the map is gone', async () => {
 
 	expect(flywheel.stop).toHaveBeenCalledOnce();
 	expect(flywheel.stop).toHaveBeenCalledBefore(map.remove);
+});
+
+test('a hand that turns the globe lets the names fade, until the page is left', async () => {
+	// Missing in jsdom.
+	Object.assign(document, { timeline: { currentTime: 100 } });
+	onTestFinished(() => void Reflect.deleteProperty(document, 'timeline'));
+	const flywheel = { held: true, turned: true, driven: false, restsIn: 0, stop: vi.fn() };
+	vi.mocked(startFlywheel).mockReturnValueOnce(flywheel);
+	const { unmount } = open();
+	const map = await createdMap();
+	map.fire('style.load');
+	map.fire('move');
+	expect(map.setPaintProperty.mock.calls).toEqual([
+		['places', 'text-opacity', 1 - 16 / 300],
+		['continents', 'text-opacity', 1 - 16 / 300]
+	]);
+
+	map._requestRenderFrame.mock.lastCall?.[0]();
+	expect(map._requestRenderFrame).toHaveBeenCalledTimes(2);
+
+	unmount();
+	expect(map._cancelRenderFrame).toHaveBeenCalledExactlyOnceWith(7);
+	expect(map._cancelRenderFrame).toHaveBeenCalledBefore(map.remove);
+});
+
+test('the flywheel tells the names when a hand lets go', async () => {
+	Object.assign(document, { timeline: { currentTime: 100 } });
+	onTestFinished(() => void Reflect.deleteProperty(document, 'timeline'));
+	const flywheel = { held: true, turned: true, driven: false, restsIn: 0, stop: vi.fn() };
+	vi.mocked(startFlywheel).mockReturnValueOnce(flywheel);
+	open();
+	const map = await createdMap();
+	map.fire('style.load');
+	map.fire('move');
+	// Long enough for the names to be gone.
+	Object.assign(document, { timeline: { currentTime: 1_000 } });
+	map._requestRenderFrame.mock.lastCall?.[0]();
+	expect(map.setPaintProperty).toHaveBeenLastCalledWith('continents', 'text-opacity', 0);
+	expect(map._requestRenderFrame).toHaveBeenCalledOnce();
+
+	Object.assign(flywheel, { held: false, turned: false });
+	vi.mocked(startFlywheel).mock.lastCall?.[1].onletgo?.();
+
+	expect(map._requestRenderFrame).toHaveBeenCalledTimes(2);
 });
 
 test('leaving while the library is loading creates no map', async () => {

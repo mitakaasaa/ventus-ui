@@ -365,6 +365,8 @@ interface RunOut extends Run {
 interface FlywheelOptions {
 	/** Whether the globe must not move by itself. It then follows the hand directly. */
 	readonly reducedMotion: () => boolean;
+	/** Called whenever a hand lets go, also if it did not move. Right after it, the globe may glide on. */
+	readonly onletgo?: () => void;
 }
 
 /** What others may ask the flywheel at any time. */
@@ -628,6 +630,7 @@ class FlywheelHandler implements Handler, Flywheel {
 	#letGo(at: number, pushing = true): HandlerResult | void {
 		const hold = this.#hold;
 		this.#hold = undefined;
+		if (hold) this.#options.onletgo?.();
 		if (!hold?.turned) return;
 		this.#run = this.#options.reducedMotion() ? undefined : this.#runAfter(hold, at, pushing);
 		// In the next frame MapLibre notices that the movement is over, also if nothing is left to draw.

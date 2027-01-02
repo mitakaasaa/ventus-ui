@@ -38,6 +38,18 @@ export async function openGlobe(
 	return page;
 }
 
+/** Opens the globe again in this page, for somebody who prefers reduced motion. */
+export async function reopenWithReducedMotion(site: Site, page: Page): Promise<void> {
+	// Firefox cannot be told by the test to prefer it for one page.
+	await page.evaluateOnNewDocument(() => {
+		const original = window.matchMedia.bind(window);
+		window.matchMedia = (query) =>
+			original(query.includes('prefers-reduced-motion') ? 'all' : query);
+	});
+	await page.goto(`${site.url}/globe`);
+	await stationsDrawn(page);
+}
+
 /** Which of the elements at these selectors cover each other. Throws if one is not there. */
 export function overlaps(page: Page, selectors: Readonly<Record<string, string>>) {
 	return page.evaluate((all) => {
