@@ -65,6 +65,26 @@ const isCountryInPlace: ExpressionSpecification = [
 /** From this level on every country has its name, also one that is smaller than the name. */
 const ALL_COUNTRIES_FROM = 9;
 
+/** The size of the names in the layer `places`, in pixels: it grows evenly between two levels. */
+const NAME_SIZE = {
+	from: { level: 1, size: 12 },
+	to: { level: 6, country: 18, largeCity: 15, city: 13 }
+};
+
+/**
+ * How many times larger a name can be drawn than MapLibre expects where it looks for room. It expects the
+ * size at one level above that of the map tile. While it waits for the tiles of the next levels, it goes on
+ * enlarging the old one with its names. No name grows faster than that of a country.
+ */
+export function outgrown(tileLevel: number, level: number): number {
+	const { from, to } = NAME_SIZE;
+	const sizeAt = (level: number) => {
+		const part = (level - from.level) / (to.level - from.level);
+		return from.size + (to.country - from.size) * Math.min(Math.max(part, 0), 1);
+	};
+	return Math.max(1, sizeAt(level) / sizeAt(tileLevel + 1));
+}
+
 /** The level from which the name of a country fits into it, from country-levels.json. */
 function fittingLevel(lang: Lang, ifUnknown: number): ExpressionSpecification {
 	const levels = Object.entries<CountryName>(countryLevels).map(([code, name]) => [
@@ -290,10 +310,17 @@ export function globeStyle({
 						'interpolate',
 						['linear'],
 						['zoom'],
-						1,
-						12,
-						6,
-						['case', isCountry, 18, ['<=', ['get', 'rank'], 4], 15, 13]
+						NAME_SIZE.from.level,
+						NAME_SIZE.from.size,
+						NAME_SIZE.to.level,
+						[
+							'case',
+							isCountry,
+							NAME_SIZE.to.country,
+							['<=', ['get', 'rank'], 4],
+							NAME_SIZE.to.largeCity,
+							NAME_SIZE.to.city
+						]
 					],
 					'text-max-width': 7,
 					'text-padding': 5,

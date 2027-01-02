@@ -17,6 +17,7 @@ const SECONDS: Readonly<Record<string, number>> = {
 	idle: 40,
 	keyboard: 60,
 	'moved-names': 15,
+	'names-behind': 200,
 	network: 5,
 	offline: 10,
 	runs: 15,

@@ -14,6 +14,7 @@ import {
 	globeStyle,
 	hideOutlines,
 	LABEL_LAYERS,
+	outgrown,
 	renewTiles,
 	setLabelLanguage,
 	showContinents,
@@ -113,6 +114,28 @@ describe('names', () => {
 			const { layout } = layer(id, styleIn(lang)) as { layout: { 'text-field': unknown } };
 			expect(shownName(layout['text-field'], properties)).toBe(expected);
 		}
+	});
+
+	test('no name is drawn larger than what is known about enlarged tiles says', () => {
+		const { layout } = layer('places') as { layout: { 'text-size': unknown } };
+		const size = createExpression(layout['text-size'], 'text-size');
+		if (size.result === 'error') throw new Error(String(size.value));
+		const sizeAt = (zoom: number, properties: Properties) =>
+			Number(size.value.evaluate({ zoom }, { type: 'Point', properties }));
+		const country = { class: 'country', rank: 1 };
+
+		for (let tile = 0; tile <= MAX_ZOOM; tile++) {
+			for (let level = tile; level <= MAX_ZOOM; level += 0.25) {
+				const growth = outgrown(tile, level);
+				expect(growth).toBeCloseTo(Math.max(1, sizeAt(level, country) / sizeAt(tile + 1, country)));
+				for (const rank of [1, 10]) {
+					const city = { class: 'city', rank };
+					expect(sizeAt(level, city) / sizeAt(tile + 1, city)).toBeLessThan(growth + 1e-9);
+				}
+			}
+		}
+		expect(outgrown(1, 2)).toBe(1);
+		expect(outgrown(1, 6)).toBeCloseTo(18 / 13.2);
 	});
 
 	test('all layers with names are label layers, so that a change of language reaches them', () => {

@@ -10,6 +10,15 @@ import { tokenNames } from '../theme';
 import { startFlywheel } from './flywheel';
 import Globe from './Globe.svelte';
 
+/** Has room for every name. */
+class FakeIndex {
+	readonly projectedCamera = { width: 1280, height: 800, zoom: 1, center: { lat: 48 } };
+	readonly screenRightBoundary = 1380;
+	placeCollisionBox(box: readonly number[]) {
+		return { box, placeable: true };
+	}
+}
+
 class FakeMap {
 	static readonly created: FakeMap[] = [];
 	/** What the next map throws when it is created. */
@@ -24,7 +33,7 @@ class FakeMap {
 	readonly setStyle = vi.fn();
 	readonly remove = vi.fn();
 	readonly setPixelRatio = vi.fn();
-	readonly style = {};
+	readonly style = { placement: { collisionIndex: new FakeIndex() } };
 	zoom = 1;
 
 	constructor(readonly options: MapOptions) {
@@ -221,6 +230,31 @@ test('a new size of the map alone hides and shows the names of continents', asyn
 		['continents', 'visibility', 'none'],
 		['continents', 'visibility', 'visible']
 	]);
+});
+
+test.each([
+	['usual', false],
+	['reduced', true]
+])('with %s motion names are shown and hidden at once', async (_motion, reduced) => {
+	vi.stubGlobal('matchMedia', () => ({ matches: reduced, addEventListener: vi.fn() }));
+	open();
+
+	expect((await createdMap()).options.fadeDuration).toBe(0);
+});
+
+test('from the first frame on there is room only for names that lie whole on the globe', async () => {
+	open();
+	const map = await createdMap();
+	map.fire('style.load');
+	map.fire('render');
+
+	const index = new FakeIndex();
+	const { placeCollisionBox } = index as { placeCollisionBox: (...given: unknown[]) => object };
+	const place = (left: number) =>
+		placeCollisionBox.call(index, [left, 490, left + 50, 510], '', 1, { overscaledZ: 1 });
+	// The middle of the map is at 740, and the edge of the globe 208 pixels beside it.
+	expect(place(715)).toMatchObject({ placeable: true });
+	expect(place(920)).toMatchObject({ placeable: false });
 });
 
 test('leaving removes the map, also before its style is loaded', async () => {

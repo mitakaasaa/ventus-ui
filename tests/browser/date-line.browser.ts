@@ -55,7 +55,7 @@ async function openOriginal(site: Site, answers: Answers): Promise<Page> {
 	return page;
 }
 
-/** Waits only for the tiles: until MapLibre is idle, names fade for 0.3 seconds after each movement. */
+/** Waits only for the tiles. */
 function turnTo(page: Page, center: Place, zoom: number): Promise<void> {
 	return page.evaluate(
 		async (to) => {

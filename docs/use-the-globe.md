@@ -13,9 +13,9 @@ The stations are points on the globe. The box in the top left corner says how ma
 
 For the keys to work, the globe must have the focus: press Tab until it is outlined, or click it. North always stays at the top.
 
-Country, city and continent names appear and disappear as you zoom.
+Country, city and continent names appear and disappear as you zoom. Near the edge of the globe a name is shown only if it lies on the globe as a whole.
 
-If your system asks for reduced motion, the zoom by wheel jumps instead of gliding and names appear without fading.
+If your system asks for reduced motion, the zoom by wheel jumps instead of gliding.
 
 ## Read the colours
 

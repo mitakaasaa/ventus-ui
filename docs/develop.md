@@ -131,4 +131,4 @@ Only a real browser on a real computer gives meaningful numbers. A headless brow
 
 **Last movement** shows the same for the latest movement only; a movement includes the glide after you release. **Frames drawn:** counts every frame since the page was opened or reset, also those drawn while nothing moved. The display draws no frames of the map and updates its text at most four times a second.
 
-While nobody touches the globe and no data arrives, no frames are drawn. In a hidden tab drawing stops, though a movement, a fade or arriving tiles may still cause a few frames first.
+While nobody touches the globe and no data arrives, no frames are drawn. In a hidden tab drawing stops, though a movement or arriving tiles may still cause a few frames first.
